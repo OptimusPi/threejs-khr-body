@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "hyper3d": {
+      "url": "https://api.hyper3d.com/api/mcp"
+    }
+  }
+}

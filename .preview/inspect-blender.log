@@ -1,0 +1,68 @@
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_e187a93a-84a9-4175-bd61-1c2ff99fae3f
+21:24:33 | INFO: glTF import finished in 0.03s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_12a56879-14a9-49d0-9a06-dd9366709e4f
+21:24:33 | INFO: glTF import finished in 0.02s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_6ebe2c0a-f9d8-4514-b791-9feb76506cd1
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node Mesh_0.001
+21:24:33 | INFO: Blender create Mesh node Mesh_1.001
+21:24:33 | INFO: Blender create Mesh node Mesh_2.001
+21:24:33 | INFO: Blender create Mesh node Mesh_3.001
+21:24:33 | INFO: Blender create Mesh node Mesh_4.001
+21:24:33 | INFO: Blender create Mesh node Mesh_5.001
+21:24:33 | INFO: Blender create Mesh node Mesh_6.001
+21:24:33 | INFO: Blender create Mesh node Mesh_7.001
+21:24:33 | INFO: glTF import finished in 0.13s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_97c61f17-ac59-45cc-9d5e-84ba555fb7c9
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_61404efe-0b4e-4f97-ba95-339abb09546f
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_7bab7d9f-adff-4acd-b072-72b77dd9e378
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_c7ef8fcf-c006-4066-ab8b-db01ff8423b6
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_4b66712c-40d0-4937-82f2-1d5de2cb3b45
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_a2994f1b-f989-4387-b238-819178dd3913
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_3e4b22b6-a530-485b-95cf-83c84bccdcb0
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_287cec84-0377-4131-8336-c637b6feacb5
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_7dd5e431-02cd-4b0f-ad34-7cc25b165200
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_7eaef9c7-02ec-4d88-87e8-e3df146c9ad7
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_a2b5cdbe-dfd1-4cfe-b564-f121f51c6195
+21:24:33 | INFO: glTF import finished in 0.01s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_e187a93a-84a9-4175-bd61-1c2ff99fae3f
+21:24:33 | INFO: glTF import finished in 0.03s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_12a56879-14a9-49d0-9a06-dd9366709e4f
+21:24:33 | INFO: glTF import finished in 0.03s
+21:24:33 | INFO: Data are loaded, start creating Blender stuff
+21:24:33 | INFO: Blender create Mesh node tripo_mesh_6ebe2c0a-f9d8-4514-b791-9feb76506cd1
+21:24:33 | INFO: glTF import finished in 0.02s
+/Users/nate/Documents/GitHub/threejs-khr-body/scripts/inspect_assets_bpy.py:106: DeprecationWarning: 'World.use_nodes' is expected to be removed in Blender 6.0
+  world.use_nodes = True
+00:04.251  render           | Saved: '/Users/nate/Documents/GitHub/threejs-khr-body/.preview/bodies.png'
+KIMI_ASSET_INSPECTION={"male_fat": {"path": "assets-backup/characters/male/male-fat.glb", "min": [-0.137939453125, -0.499755859375, 0.0], "max": [0.136962890625, 0.499755859375, 0.96337890625], "dimensions": [0.27490234375, 0.99951171875, 0.96337890625], "center": [-0.00048828125, 0.0, 0.481689453125], "meshes": 1, "vertices": 11575, "materials": ["tripo_mat_e187a93a-84a9-4175-bd61-1c2ff99fae3f"], "normalized": {"min": [-2.385352373123169, -1.037506341934204, 0.0], "max": [-1.814647912979126, 1.037506341934204, 2.0], "dimensions": [0.570704460144043, 2.075012683868408, 2.0], "center": [-2.1000001430511475, 0.0, 1.0], "meshes": 1, "vertices": 11575, "materials": ["tripo_mat_e187a93a-84a9-4175-bd61-1c2ff99fae3f.001"]}}, "male_fit": {"path": "assets-backup/characters/male/male-fit.glb", "min": [-0.094970703125, -0.499755859375, 0.0], "max": [0.094970703125, 0.499755859375, 0.99072265625], "dimensions": [0.18994140625, 0.99951171875, 0.99072265625], "center": [0.0, 0.0, 0.495361328125], "meshes": 1, "vertices": 11288, "materials": ["tripo_mat_12a56879-14a9-49d0-9a06-dd9366709e4f"], "normalized": {"min": [-0.19172006845474243, -1.0088714361190796, 0.0], "max": [0.19172006845474243, 1.0088714361190796, 2.0], "dimensions": [0.38344013690948486, 2.017742872238159, 2.0], "center": [0.0, 0.0, 1.0], "meshes": 1, "vertices": 11288, "materials": ["tripo_mat_12a56879-14a9-49d0-9a06-dd9366709e4f.001"]}}, "female": {"path": "source-assets/female/female-mannequin-t-pose-white-01.glb", "min": [-0.092529296875, -0.459716796875, 0.0], "max": [0.092529296875, 0.459716796875, 0.99951171875], "dimensions": [0.18505859375, 0.91943359375, 0.99951171875], "center": [0.0, 0.0, 0.499755859375], "meshes": 1, "vertices": 6546, "materials": ["tripo_mat_6ebe2c0a-f9d8-4514-b791-9feb76506cd1"], "normalized": {"min": [1.9148509502410889, -0.9198827743530273, 0.0], "max": [2.285148859024048, 0.9198827743530273, 2.0], "dimensions": [0.370297908782959, 1.8397655487060547, 2.0], "center": [2.0999999046325684, 0.0, 1.0], "meshes": 1, "vertices": 6546, "materials": ["tripo_mat_6ebe2c0a-f9d8-4514-b791-9feb76506cd1.001"]}}, "male_complete": {"path": "assets-backup/sets/complete-outfits/male-outfit-complete-unrigged.glb", "min": [-0.10433195531368256, -0.4999997913837433, 0.0], "max": [0.10433197021484375, 0.5000000596046448, 0.9917604923248291], "dimensions": [0.2086639255285263, 0.9999998807907104, 0.9917604923248291], "center": [7.450580596923828e-09, 1.341104507446289e-07, 0.49588024616241455], "meshes": 8, "vertices": 39589, "materials": ["Belt_Original", "Chain_Original", "Earrings_Original", "Jeans_Original", "Material_tripo_8af0515c_0880_44ff_bf69_92804a569e9d", "Pendant_Original", "Shoes_Original", "Tank_Top_Original"]}, "male_tank": {"path": "assets-backup/clothing/tops/male-tank-beige.glb", "min": [-0.323486328125, -0.323486328125, 0.0], "max": [0.323486328125, 0.323486328125, 0.99951171875], "dimensions": [0.64697265625, 0.64697265625, 0.99951171875], "center": [0.0, 0.0, 0.499755859375], "meshes": 1, "vertices": 2675, "materials": ["tripo_mat_97c61f17-ac59-45cc-9d5e-84ba555fb7c9"]}, "male_pants": {"path": "assets-backup/clothing/pants/jeans-blue.glb", "min": [-0.152587890625, -0.265869140625, 0.0], "max": [0.152587890625, 0.265869140625, 0.99951171875], "dimensions": [0.30517578125, 0.53173828125, 0.99951171875], "center": [0.0, 0.0, 0.499755859375], "meshes": 1, "vertices": 2916, "materials": ["tripo_mat_61404efe-0b4e-4f97-ba95-339abb09546f"]}, "male_jacket": {"path": "assets-backup/clothing/jackets/jacket-brown-01.glb", "min": [-0.186767578125, -0.499755859375, 0.0], "max": [0.178955078125, 0.499755859375, 0.59619140625], "dimensions": [0.36572265625, 0.99951171875, 0.59619140625], "center": [-0.00390625, 0.0, 0.298095703125], "meshes": 1, "vertices": 3046, "materials": ["tripo_mat_7bab7d9f-adff-4acd-b072-72b77dd9e378"]}, "male_hoodie": {"path": "assets-backup/clothing/jackets/hooded-jacket-olive-01.glb", "min": [-0.374267578125, -0.271240234375, 0.0], "max": [0.249267578125, 0.271240234375, 0.99951171875], "dimensions": [0.62353515625, 0.54248046875, 0.99951171875], "center": [-0.0625, 0.0, 0.499755859375], "meshes": 1, "vertices": 3598, "materials": ["tripo_mat_c7ef8fcf-c006-4066-ab8b-db01ff8423b6"]}, "male_cargo": {"path": "assets-backup/clothing/pants/cargo-pants-olive-01.glb", "min": [-0.087158203125, -0.447021484375, 0.0], "max": [0.089111328125, 0.447021484375, 0.99951171875], "dimensions": [0.17626953125, 0.89404296875, 0.99951171875], "center": [0.0009765625, 0.0, 0.499755859375], "meshes": 1, "vertices": 3131, "materials": ["tripo_mat_4b66712c-40d0-4937-82f2-1d5de2cb3b45"]}, "male_shoes": {"path": "assets-backup/shoes/high-top-sneakers-black.glb", "min": [-0.267822265625, -0.499755859375, 0.0], "max": [0.267822265625, 0.499755859375, 0.90576171875], "dimensions": [0.53564453125, 0.99951171875, 0.90576171875], "center": [0.0, 0.0, 0.452880859375], "meshes": 1, "vertices": 4122, "materials": ["tripo_mat_a2994f1b-f989-4387-b238-819178dd3913"]}, "female_top": {"path": "assets-backup/clothing/tops/female-crop-top-black.glb", "min": [-0.121337890625, -0.499755859375, 0.0], "max": [0.121337890625, 0.499755859375, 0.31201171875], "dimensions": [0.24267578125, 0.99951171875, 0.31201171875], "center": [0.0, 0.0, 0.156005859375], "meshes": 1, "vertices": 3025, "materials": ["tripo_mat_3e4b22b6-a530-485b-95cf-83c84bccdcb0"]}, "female_pants": {"path": "assets-backup/clothing/pants/pants-white-01.glb", "min": [-0.152587890625, -0.288818359375, 0.0], "max": [0.152587890625, 0.288818359375, 0.99951171875], "dimensions": [0.30517578125, 0.57763671875, 0.99951171875], "center": [0.0, 0.0, 0.499755859375], "meshes": 1, "vertices": 2540, "materials": []}, "female_dress": {"path": "assets-backup/clothing/dresses/dress-gray-01.glb", "min": [-0.160400390625, -0.197021484375, 0.0], "max": [0.160400390625, 0.197021484375, 0.99951171875], "dimensions": [0.32080078125, 0.39404296875, 0.99951171875], "center": [0.0, 0.0, 0.499755859375], "meshes": 1, "vertices": 2871, "materials": ["tripo_mat_7dd5e431-02cd-4b0f-ad34-7cc25b165200"]}, "female_shoes": {"path": "assets-backup/shoes/sneaker-single-black-01.glb", "min": [-0.499755859375, -0.212158203125, 0.0], "max": [0.499755859375, 0.212158203125, 0.44482421875], "dimensions": [0.99951171875, 0.42431640625, 0.44482421875], "center": [0.0, 0.0, 0.222412109375], "meshes": 1, "vertices": 3068, "materials": ["tripo_mat_7eaef9c7-02ec-4d88-87e8-e3df146c9ad7"]}, "hair": {"path": "assets-backup/hair/curly-hair-brown.glb", "min": [-0.499755859375, -0.499755859375, 0.0], "max": [0.499755859375, 0.499755859375, 0.82177734375], "dimensions": [0.99951171875, 0.99951171875, 0.82177734375], "center": [0.0, 0.0, 0.410888671875], "meshes": 1, "vertices": 3006, "materials": ["tripo_mat_a2b5cdbe-dfd1-4cfe-b564-f121f51c6195"]}}
+Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:31:22)
+
+Blender quit

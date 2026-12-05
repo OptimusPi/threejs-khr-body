@@ -1,0 +1,629 @@
+import React, { Suspense, useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { useShallow } from 'zustand/react/shallow';
+import { Crosshair, Download, PanelRight, Play, Shirt, Sparkles, Upload } from 'lucide-react';
+import { BodyWorkspaceMode, BuiltBodyRig } from './types/bodySchema';
+import { useBodyStore } from './store/useBodyStore';
+import { importBodyAsset } from '@khr3/kolmo';
+import { retargetBvhToBody } from './engine/bvhImporter';
+import { mountWearableOnRig, parseWardrobeManifest, parseWearableGlb } from './engine/wearableImporter';
+import { exportBodyRagdollGlb, exportBodyVrmGlb, triggerBinaryDownload } from './engine/bodyExporter';
+import {
+  loadSampleWearablePreset,
+  SAMPLE_WEARABLE_PRESETS,
+} from './engine/sampleAssets';
+import { BodyWorkbenchScene } from './components/BodyWorkbenchScene';
+import { ArenaGymnasiumScene } from './components/ArenaGymnasiumScene';
+import { GarmentAtelierScene } from './components/GarmentAtelierScene';
+import { BodyLabDock } from './components/BodyLabDock';
+import { AssetGateModal } from './components/AssetGateModal';
+import {
+  loadGateAsset,
+  transformAndExportGateAsset,
+  type AssetGateTransform,
+  type GateAsset,
+} from '@khr3/kolmo';
+import { disposeObjectTree } from './engine/materials';
+
+const WORKSPACE_TABS: Array<{ id: BodyWorkspaceMode; label: string; icon: React.ReactNode }> = [
+  { id: 'garment', label: 'Clothes', icon: <Shirt className="w-3.5 h-3.5 shrink-0" /> },
+  { id: 'jiggly', label: 'Spring', icon: <Sparkles className="w-3.5 h-3.5 shrink-0" /> },
+  { id: 'ik', label: 'IK', icon: <Crosshair className="w-3.5 h-3.5 shrink-0" /> },
+  { id: 'arena', label: 'Arena', icon: <Play className="w-3.5 h-3.5 shrink-0" /> },
+];
+
+export default function App() {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const wearableInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const seededStarterRef = useRef(false);
+
+  const [exporting, setExporting] = useState<'ragdoll' | 'vrm' | null>(null);
+  const [activeRig, setActiveRig] = useState<BuiltBodyRig | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [gateQueue, setGateQueue] = useState<GateAsset[]>([]);
+  const [gateBusy, setGateBusy] = useState(false);
+
+  const {
+    workspace,
+    inspectorOpen,
+    anthropometrics,
+    wireframe,
+    uploadedBody,
+    equippedGarments,
+    wearableAttachments,
+    statusToast,
+  } = useBodyStore(
+    useShallow((s) => ({
+      workspace: s.workspace,
+      inspectorOpen: s.inspectorOpen,
+      anthropometrics: s.anthropometrics,
+      wireframe: s.wireframe,
+      uploadedBody: s.uploadedBody,
+      equippedGarments: s.equippedGarments,
+      wearableAttachments: s.wearableAttachments,
+      statusToast: s.statusToast,
+    }))
+  );
+
+  const {
+    setWorkspace,
+    setInspectorOpen,
+    setUploadedBody,
+    setUploadedWeapon,
+    setPreviewClip,
+    addWearableAttachment,
+    addSceneAsset,
+    setWearableAttachments,
+    updateWearableTag,
+    setLastExportReport,
+    setStatusToast,
+  } = useBodyStore.getState();
+
+  const scaleMultiplier = anthropometrics.scaleMultiplier ?? 1.0;
+  const totalMassKg = anthropometrics.totalMassKg;
+  const use2DofGimbals = anthropometrics.use2DofGimbals;
+
+  // Mount only an explicitly imported body; an empty workbench never resurrects the deleted sample.
+  useEffect(() => {
+    let cancelled = false;
+    const spec = {
+      ...useBodyStore.getState().anthropometrics,
+      scaleMultiplier,
+      totalMassKg,
+      use2DofGimbals,
+    };
+
+    if (!uploadedBody) {
+      setActiveRig((prev) => {
+        prev?.dispose();
+        return null;
+      });
+      return;
+    }
+
+    importBodyAsset(uploadedBody.name, uploadedBody.buffer, spec)
+      .then((rig) => {
+        if (cancelled) {
+          rig.dispose();
+          return;
+        }
+        setActiveRig((prev) => {
+          prev?.dispose();
+          return rig;
+        });
+        if (uploadedBody) {
+          setStatusToast({
+            tone: 'ok',
+            message: `Imported ${uploadedBody.name} (${rig.anthropometrics.heightM.toFixed(2)}m, [1,1,1] baked).`,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setStatusToast({
+            tone: 'error',
+            message: `GLB import failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [uploadedBody, scaleMultiplier, totalMassKg, use2DofGimbals, setStatusToast]);
+
+  // Seed starter sample wearables once on initial boot so KHR tagging & binding are immediately live
+  useEffect(() => {
+    if (seededStarterRef.current) return;
+    seededStarterRef.current = true;
+    let cancelled = false;
+    const starters = SAMPLE_WEARABLE_PRESETS.filter((p) => p.defaultStarter);
+    Promise.all(starters.map((p) => loadSampleWearablePreset(p)))
+      .then((loaded) => {
+        if (cancelled || useBodyStore.getState().wearableAttachments.length > 0) {
+          for (const item of loaded) item.dispose();
+          return;
+        }
+        setWearableAttachments(loaded);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [setWearableAttachments]);
+
+  useEffect(() => {
+    return () => {
+      setActiveRig((prev) => {
+        prev?.dispose();
+        return null;
+      });
+    };
+  }, []);
+
+  useEffect(() => {
+    activeRig?.setWireframe?.(wireframe);
+  }, [activeRig, wireframe]);
+
+  // Mount sculpted pattern layers (if any) with clean standard PBR materials (zero RGB555 dither)
+  useEffect(() => {
+    if (!activeRig) return;
+    const wardrobeGrp = new THREE.Group();
+    wardrobeGrp.name = 'EquippedWardrobe';
+    const disposables: Array<{ dispose: () => void }> = [];
+
+    for (const g of equippedGarments) {
+      const clonedGeo = g.geometry.clone();
+      const mat = new THREE.MeshStandardMaterial({
+        name: `Mat_Wardrobe_${g.name}`,
+        color: g.colorHex,
+        roughness: g.fabric === 'spandex' ? 0.38 : g.fabric === 'armor' ? 0.32 : 0.8,
+        metalness: g.fabric === 'armor' ? 0.58 : 0.04,
+        wireframe,
+        side: THREE.DoubleSide,
+      });
+      disposables.push(mat, clonedGeo);
+
+      if (clonedGeo.getAttribute('skinIndex') && clonedGeo.getAttribute('skinWeight')) {
+        const sm = new THREE.SkinnedMesh(clonedGeo, mat);
+        sm.name = `Wardrobe_L${g.layerIndex}_${g.fabric}`;
+        sm.castShadow = true;
+        sm.receiveShadow = true;
+        sm.frustumCulled = false;
+        activeRig.root.updateMatrixWorld(true);
+        sm.bind(activeRig.skeleton, activeRig.root.matrixWorld);
+        wardrobeGrp.add(sm);
+      } else {
+        const mesh = new THREE.Mesh(clonedGeo, mat);
+        mesh.name = `Wardrobe_Static_L${g.layerIndex}`;
+        mesh.castShadow = true;
+        wardrobeGrp.add(mesh);
+      }
+    }
+
+    if (wardrobeGrp.children.length > 0) activeRig.root.add(wardrobeGrp);
+    return () => {
+      if (wardrobeGrp.parent) wardrobeGrp.parent.remove(wardrobeGrp);
+      for (const d of disposables) d.dispose();
+    };
+  }, [activeRig, equippedGarments, wireframe]);
+
+  // Mount external .glb wearables preserving original PBR textures
+  useEffect(() => {
+    if (!activeRig) return;
+    const mounted = wearableAttachments.map((asset) => mountWearableOnRig(asset, activeRig, wireframe));
+    return () => {
+      for (const m of mounted) m.dispose();
+    };
+  }, [activeRig, wearableAttachments, wireframe]);
+
+  const handleWearableUpload = async (files: FileList | File[]) => {
+    let added = 0;
+    for (const file of Array.from(files)) {
+      const lower = file.name.toLowerCase();
+      try {
+        if (lower.endsWith('.json')) {
+          const txt = await file.text();
+          const manifest = parseWardrobeManifest(txt);
+          const current = useBodyStore.getState().wearableAttachments;
+          let matched = 0;
+          for (const entry of manifest.entries) {
+            const existing = current.find((w) => w.fileName === entry.file || w.name === entry.name);
+            if (existing) {
+              updateWearableTag(existing.id, entry.tag);
+              matched++;
+            } else {
+              const sampleMatch = SAMPLE_WEARABLE_PRESETS.find((p) => p.fileName === entry.file);
+              if (sampleMatch) {
+                const loaded = await loadSampleWearablePreset({ ...sampleMatch, tag: entry.tag });
+                addWearableAttachment(loaded);
+                matched++;
+              }
+            }
+          }
+          setStatusToast({
+            tone: 'ok',
+            message: `Applied wardrobe.manifest.json (${matched}/${manifest.entries.length} entries matched).`,
+          });
+          continue;
+        }
+
+        const buf = await file.arrayBuffer();
+        const parsed = await parseWearableGlb(file.name, buf);
+        addWearableAttachment(parsed);
+        added++;
+      } catch (err) {
+        setStatusToast({
+          tone: 'error',
+          message: `Wearable import failed (${file.name}): ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
+    if (added > 0) {
+      setStatusToast({
+        tone: 'ok',
+        message: `Attached ${added} wearable .GLB${added > 1 ? 's' : ''} (original PBR preserved).`,
+      });
+    }
+  };
+
+  const handleBvhUpload = async (file: File) => {
+    if (!activeRig) throw new Error('Load a VRM, GLB, or FBX character before importing BVH motion.');
+    const result = retargetBvhToBody(file.name, await file.text(), activeRig);
+    activeRig.clips = activeRig.clips.filter((clip) => clip.name !== result.clip.name);
+    activeRig.clips.push(result.clip);
+    setPreviewClip(result.clip.name);
+    setWorkspace('ik');
+    setStatusToast({
+      tone: 'ok',
+      message: `Playing ${result.clip.name} · ${result.mappedBoneCount}/${result.sourceBoneCount} BVH bones retargeted.`,
+    });
+  };
+
+  const handleDroppedFiles = async (fileList: FileList) => {
+    const files = Array.from(fileList);
+    for (const file of files.filter((candidate) => /\.bvh$/i.test(candidate.name))) {
+      try {
+        await handleBvhUpload(file);
+      } catch (error) {
+        setStatusToast({
+          tone: 'error',
+          message: `BVH import failed (${file.name}): ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+    const manifests = files.filter((file) => file.name.toLowerCase().endsWith('.json'));
+    if (manifests.length > 0) await handleWearableUpload(manifests);
+
+    const loaded: GateAsset[] = [];
+    for (const file of files) {
+      if (!/\.(glb|gltf|vrm|fbx)$/i.test(file.name)) continue;
+      try {
+        loaded.push(await loadGateAsset(file.name, await file.arrayBuffer()));
+      } catch (error) {
+        setStatusToast({
+          tone: 'error',
+          message: `${file.name}: ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+    if (loaded.length > 0) setGateQueue((current) => [...current, ...loaded]);
+  };
+
+  const cancelGateAsset = () => {
+    if (gateBusy) return;
+    const current = gateQueue[0];
+    if (current) disposeObjectTree(current.scene);
+    setGateQueue((queue) => queue.slice(1));
+  };
+
+  const confirmGateAsset = async (config: AssetGateTransform) => {
+    const current = gateQueue[0];
+    if (!current || gateBusy) return;
+    setGateBusy(true);
+    try {
+      const buffer = await transformAndExportGateAsset(current, config);
+      if (config.kind === 'character') {
+        setUploadedBody({
+          name: current.fileName,
+          ext: current.fileName.toLowerCase().endsWith('.vrm') ? 'vrm' : 'glb',
+          buffer,
+          uploadedAt: Date.now(),
+        });
+      } else if (config.kind === 'clothing') {
+        addWearableAttachment(await parseWearableGlb(current.fileName, buffer));
+        setWorkspace('garment');
+      } else if (config.kind === 'handheld') {
+        setUploadedWeapon({ name: current.fileName, buffer, uploadedAt: Date.now() });
+        setWorkspace('ik');
+      } else {
+        const mounted = await loadGateAsset(current.fileName, buffer);
+        addSceneAsset(mounted.scene);
+      }
+      disposeObjectTree(current.scene);
+      setGateQueue((queue) => queue.slice(1));
+      setStatusToast({ tone: 'ok', message: `${current.fileName} mounted as ${config.kind}.` });
+    } catch (error) {
+      setStatusToast({
+        tone: 'error',
+        message: `Asset gate failed: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    } finally {
+      setGateBusy(false);
+    }
+  };
+
+  const slugOf = (rig: BuiltBodyRig) => rig.label.replace(/\.(glb|vrm)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const handleExportRagdoll = async () => {
+    if (!activeRig) return;
+    setExporting('ragdoll');
+    try {
+      const { buffer, validation } = await exportBodyRagdollGlb(activeRig, wearableAttachments);
+      setLastExportReport(validation);
+      if (!validation.valid) {
+        setStatusToast({ tone: 'error', message: `Ragdoll GLB validation failed: ${validation.errors[0]}` });
+        return;
+      }
+      triggerBinaryDownload(buffer, `${slugOf(activeRig)}_khr_ragdoll.glb`);
+      setStatusToast({
+        tone: 'ok',
+        message: `Exported KHR Ragdoll GLB (${validation.bodyCount} bodies, ${validation.jointCount} joints).`,
+      });
+    } catch (error) {
+      setStatusToast({
+        tone: 'error',
+        message: `Ragdoll export failed: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleExportVrm = async () => {
+    if (!activeRig) return;
+    setExporting('vrm');
+    try {
+      const { buffer, validation } = await exportBodyVrmGlb(activeRig);
+      setLastExportReport(validation);
+      if (!validation.valid) {
+        setStatusToast({ tone: 'error', message: `VRM 1.0 validation failed: ${validation.errors[0]}` });
+        return;
+      }
+      triggerBinaryDownload(buffer, `${slugOf(activeRig)}_vrm1.vrm`);
+      setStatusToast({
+        tone: 'ok',
+        message: `Exported VRM 1.0 Actor (${validation.clipCount} clips, ${wearableAttachments.length} wearables).`,
+      });
+    } catch (error) {
+      setStatusToast({
+        tone: 'error',
+        message: `VRM export failed: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  return (
+    <div
+      className="w-full h-dvh flex flex-col bg-[var(--surface-canvas)] text-[var(--ink-primary)] overflow-hidden"
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragActive) setDragActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragActive(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragActive(false);
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          void handleDroppedFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      {/* Single-line Compact Top Navigation Bar */}
+      <header className="h-10 shrink-0 border-b border-[var(--border-hairline)] bg-[var(--surface-dock)] px-2.5 flex items-center justify-between gap-2 flex-nowrap overflow-hidden">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-mono text-xs font-semibold tracking-wider text-[var(--accent-signal)] shrink-0">
+            KHR-BODY
+          </span>
+          <span className="w-px h-4 bg-[var(--border-hairline)] shrink-0" />
+          <div
+            role="tablist"
+            aria-label="Asset pipeline modes"
+            className="flex items-center gap-0.5 flex-nowrap overflow-x-auto no-scrollbar min-w-0"
+          >
+            {WORKSPACE_TABS.map((t) => {
+              const selected = workspace === t.id;
+              return (
+                <button
+                  key={t.id}
+                  role="tab"
+                  type="button"
+                  aria-selected={selected}
+                  onClick={() => setWorkspace(t.id)}
+                  className="workspace-tab flex-none flex items-center gap-1 px-2 py-1 rounded-t text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-control)] focus-visible:outline-1 focus-visible:outline-[var(--accent-signal)]"
+                >
+                  {t.icon}
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".vrm,.glb,.gltf,.fbx,.bvh"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) void handleDroppedFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={wearableInputRef}
+            type="file"
+            accept=".glb,.gltf,.json"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) void handleDroppedFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={(el) => {
+              folderInputRef.current = el;
+              el?.setAttribute('webkitdirectory', '');
+            }}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) void handleDroppedFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--surface-control)] border border-[var(--border-hairline)] text-[var(--ink-primary)] hover:border-[var(--ink-muted)] cursor-pointer whitespace-nowrap"
+          >
+            <Upload className="w-3 h-3 shrink-0" />
+            <span>Import Files</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => wearableInputRef.current?.click()}
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--surface-control)] border border-[var(--accent-gizmo)] text-[var(--accent-gizmo)] hover:opacity-90 cursor-pointer whitespace-nowrap"
+          >
+            <Shirt className="w-3 h-3 shrink-0" />
+            <span>+ Wearable</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!activeRig || exporting !== null}
+            onClick={() => void handleExportRagdoll()}
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-[var(--surface-control)] border border-[var(--accent-valid)] text-[var(--accent-valid)] hover:bg-[var(--accent-valid)] hover:text-[var(--surface-canvas)] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3 h-3 shrink-0" />
+            <span>{exporting === 'ragdoll' ? '…' : 'Ragdoll'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!activeRig || exporting !== null}
+            onClick={() => void handleExportVrm()}
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-[var(--accent-signal)] text-[var(--surface-canvas)] hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3 h-3 shrink-0" />
+            <span>{exporting === 'vrm' ? '…' : 'VRM'}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label={inspectorOpen ? 'Hide inspector' : 'Show inspector'}
+            aria-expanded={inspectorOpen}
+            onClick={() => setInspectorOpen(!inspectorOpen)}
+            title={inspectorOpen ? 'Hide side inspector' : 'Show side inspector'}
+            className={`p-1.5 rounded border cursor-pointer transition-colors ${
+              inspectorOpen
+                ? 'bg-[var(--surface-control)] border-[var(--accent-signal)] text-[var(--accent-signal)]'
+                : 'bg-[var(--surface-control)] border-[var(--border-hairline)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Full-Height 3D Viewport + Collapsible Side Inspector */}
+      <div className="flex-1 min-h-0 min-w-0 flex relative">
+        <main className="flex-1 min-h-0 min-w-0 relative">
+          {!activeRig ? (
+            <div className="w-full h-full flex items-center justify-center p-6">
+              <div className="flex max-w-sm flex-col items-center gap-3 text-center font-mono">
+                <Upload className="h-7 w-7 text-[var(--accent-signal)]" />
+                <div className="text-sm font-semibold text-[var(--ink-primary)]">Import a T-pose character</div>
+                <p className="text-xs leading-5 text-[var(--ink-muted)]">
+                  Choose a .VRM, .GLB, .GLTF, or .FBX file. The previous character has been removed.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="mt-1 flex items-center gap-2 rounded border border-[var(--accent-signal)] bg-[var(--accent-signal)] px-3 py-2 text-xs font-semibold text-[var(--surface-canvas)]"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Choose T-pose file
+                </button>
+              </div>
+            </div>
+          ) : (
+            <Suspense
+              fallback={
+                <div className="w-full h-full flex items-center justify-center text-xs font-mono text-[var(--ink-muted)]">
+                  Loading 3D viewport…
+                </div>
+              }
+            >
+              {workspace === 'arena' ? (
+                <ArenaGymnasiumScene rig={activeRig} />
+              ) : workspace === 'garment' ? (
+                <GarmentAtelierScene rig={activeRig} />
+              ) : (
+                <BodyWorkbenchScene rig={activeRig} />
+              )}
+            </Suspense>
+          )}
+
+          {dragActive && (
+            <div className="pointer-events-none absolute inset-3 z-30 rounded-lg border-2 border-dashed border-[var(--accent-signal)] bg-[var(--surface-canvas)]/75 flex items-center justify-center font-mono text-xs text-[var(--accent-signal)]">
+              Drop .GLB / .VRM / .FBX bodies, .BVH motion, wearables, or wardrobe.manifest.json
+            </div>
+          )}
+
+          {statusToast && (
+            <div
+              onClick={() => setStatusToast(null)}
+              className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded border text-xs font-mono cursor-pointer max-w-[90%] truncate ${
+                statusToast.tone === 'error'
+                  ? 'bg-rose-950/95 border-rose-500/60 text-rose-200'
+                  : statusToast.tone === 'ok'
+                    ? 'bg-[var(--surface-dock)] border-[var(--accent-valid)] text-[var(--accent-valid)]'
+                    : 'bg-[var(--surface-dock)] border-[var(--border-hairline)] text-[var(--ink-primary)]'
+              }`}
+            >
+              {statusToast.message}
+            </div>
+          )}
+        </main>
+
+        <BodyLabDock
+          activeRig={activeRig}
+          onOpenBodyPicker={() => fileInputRef.current?.click()}
+          onOpenWearablePicker={() => wearableInputRef.current?.click()}
+        />
+      </div>
+
+      {gateQueue[0] && (
+        <AssetGateModal
+          asset={gateQueue[0]}
+          queueLength={gateQueue.length}
+          busy={gateBusy}
+          onCancel={cancelGateAsset}
+          onConfirm={(config) => void confirmGateAsset(config)}
+        />
+      )}
+    </div>
+  );
+}
