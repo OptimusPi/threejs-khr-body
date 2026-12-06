@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FingerName, FingerPoseTag, VrmHumanoidBoneName } from '../types/bodySchema';
+import { FingerName, FingerPoseTag, VrmHumanoidBoneName, WeaponIkAnchorId } from '../types/bodySchema';
 
 export interface DigitJointPose {
   curl: [number, number, number];
@@ -126,9 +126,40 @@ const _qCurl = new THREE.Quaternion();
 const _qSpread = new THREE.Quaternion();
 const _qTwist = new THREE.Quaternion();
 const _qGoal = new THREE.Quaternion();
+const _targetWorld = new THREE.Vector3();
+const _proxWorld = new THREE.Vector3();
+const _distWorld = new THREE.Vector3();
+const _curDir = new THREE.Vector3();
+const _desDir = new THREE.Vector3();
+const _deltaWorldQ = new THREE.Quaternion();
+const _boneWorldQ = new THREE.Quaternion();
+const _parentWorldQ = new THREE.Quaternion();
+const _alignGoalQ = new THREE.Quaternion();
+
+const FINGER_CONTACT_KEY: Record<'left' | 'right', Record<FingerName, WeaponIkAnchorId>> = {
+  right: {
+    Thumb: 'IK_Thumb_Primary',
+    Index: 'IK_Index_Primary',
+    Middle: 'IK_Middle_Primary',
+    Ring: 'IK_Ring_Primary',
+    Pinky: 'IK_Little_Primary',
+  },
+  left: {
+    Thumb: 'IK_Thumb_Secondary',
+    Index: 'IK_Index_Secondary',
+    Middle: 'IK_Middle_Secondary',
+    Ring: 'IK_Ring_Secondary',
+    Pinky: 'IK_Little_Secondary',
+  },
+};
 
 export interface BodyFingerPoser {
-  apply: (tag: FingerPoseTag, triggerSqueeze: number, weight?: number) => void;
+  apply: (
+    tag: FingerPoseTag,
+    triggerSqueeze: number,
+    weight?: number,
+    anchors?: Partial<Record<WeaponIkAnchorId, THREE.Object3D>>
+  ) => void;
   reset: () => void;
   boneCount: number;
 }
@@ -142,9 +173,17 @@ export function createBodyFingerPoser(
 ): BodyFingerPoser {
   const calibrated: CalibratedPhalanx[] = [];
 
+  const upL = bones.leftUpperArm;
   const loL = bones.leftLowerArm;
-  const isHorizontalTPose = Boolean(loL && Math.abs(loL.position.x) > Math.abs(loL.position.y) * 1.15);
+  let isHorizontalTPose = Boolean(loL && Math.abs(loL.position.x) > Math.abs(loL.position.y) * 1.15);
+  if (upL && loL) {
+    upL.updateWorldMatrix(true, true);
+    const wUp = upL.getWorldPosition(new THREE.Vector3());
+    const wLo = loL.getWorldPosition(new THREE.Vector3());
+    isHorizontalTPose = Math.abs(wLo.x - wUp.x) > Math.abs(wLo.y - wUp.y) * 1.15;
+  }
 
+  const invWorldQ = new THREE.Quaternion();
   for (const side of ['left', 'right'] as const) {
     const sign = side === 'left' ? 1 : -1;
     const fingerEntries = Object.entries(VRM_DIGIT_MAP[side]) as Array<
@@ -154,21 +193,41 @@ export function createBodyFingerPoser(
       keys.forEach((k, idx) => {
         const b = bones[k];
         if (!b) return;
+        b.getWorldQuaternion(invWorldQ).invert();
+        const worldCurl = new THREE.Vector3(0, 0, -sign);
+        const worldSpread = isHorizontalTPose ? new THREE.Vector3(0, sign, 0) : new THREE.Vector3(1, 0, 0);
+        const worldTwist = isHorizontalTPose ? new THREE.Vector3(sign, 0, 0) : new THREE.Vector3(0, -1, 0);
         calibrated.push({
           bone: b,
           side,
           finger,
           phalanx: idx as 0 | 1 | 2,
           restQuat: b.quaternion.clone(),
-          curlAxis: new THREE.Vector3(0, 0, -sign),
-          spreadAxis: isHorizontalTPose ? new THREE.Vector3(0, sign, 0) : new THREE.Vector3(1, 0, 0),
-          twistAxis: isHorizontalTPose ? new THREE.Vector3(sign, 0, 0) : new THREE.Vector3(0, -1, 0),
+          curlAxis: worldCurl.applyQuaternion(invWorldQ).normalize(),
+          spreadAxis: worldSpread.applyQuaternion(invWorldQ).normalize(),
+          twistAxis: worldTwist.applyQuaternion(invWorldQ).normalize(),
         });
       });
     }
   }
 
-  const apply = (tag: FingerPoseTag, triggerSqueeze: number, weight = 1.0) => {
+  const byDigit = {
+    left: new Map<FingerName, CalibratedPhalanx[]>(),
+    right: new Map<FingerName, CalibratedPhalanx[]>(),
+  };
+  for (const p of calibrated) {
+    const arr = byDigit[p.side].get(p.finger) ?? [];
+    arr.push(p);
+    arr.sort((a, b) => a.phalanx - b.phalanx);
+    byDigit[p.side].set(p.finger, arr);
+  }
+
+  const apply = (
+    tag: FingerPoseTag,
+    triggerSqueeze: number,
+    weight = 1.0,
+    anchors?: Partial<Record<WeaponIkAnchorId, THREE.Object3D>>
+  ) => {
     const preset = FINGER_POSE_PRESETS[tag] ?? FINGER_POSE_PRESETS.relaxed;
     const sq = THREE.MathUtils.clamp(triggerSqueeze, 0, 1);
     const w = THREE.MathUtils.clamp(weight, 0, 1);
@@ -193,6 +252,53 @@ export function createBodyFingerPoser(
       }
 
       p.bone.quaternion.slerp(_qGoal, w);
+    }
+
+    if (!anchors) return;
+
+    for (const side of ['right', 'left'] as const) {
+      const handBone = side === 'right' ? bones.rightHand : bones.leftHand;
+      let hasContact = false;
+      for (const finger of Object.keys(FINGER_CONTACT_KEY[side]) as FingerName[]) {
+        if (anchors[FINGER_CONTACT_KEY[side][finger]]) {
+          hasContact = true;
+          break;
+        }
+      }
+      if (!hasContact || !handBone) continue;
+      handBone.updateMatrixWorld(true);
+
+      for (const finger of Object.keys(FINGER_CONTACT_KEY[side]) as FingerName[]) {
+        const contactObj = anchors[FINGER_CONTACT_KEY[side][finger]];
+        const chain = byDigit[side].get(finger);
+        if (!contactObj || !chain || chain.length === 0) continue;
+
+        const rootPhalanx = chain[0];
+        const tipPhalanx = chain[chain.length - 1];
+        contactObj.getWorldPosition(_targetWorld);
+        rootPhalanx.bone.getWorldPosition(_proxWorld);
+        tipPhalanx.bone.getWorldPosition(_distWorld);
+
+        _curDir.subVectors(_distWorld, _proxWorld);
+        _desDir.subVectors(_targetWorld, _proxWorld);
+        const curLen = _curDir.length();
+        const desLen = _desDir.length();
+        if (curLen < 1e-5 || desLen < 1e-5) continue;
+
+        _curDir.divideScalar(curLen);
+        _desDir.divideScalar(desLen);
+        _deltaWorldQ.setFromUnitVectors(_curDir, _desDir);
+
+        rootPhalanx.bone.getWorldQuaternion(_boneWorldQ);
+        if (rootPhalanx.bone.parent) {
+          rootPhalanx.bone.parent.getWorldQuaternion(_parentWorldQ);
+          _alignGoalQ.copy(_deltaWorldQ).multiply(_boneWorldQ).premultiply(_parentWorldQ.invert()).normalize();
+        } else {
+          _alignGoalQ.copy(_deltaWorldQ).multiply(_boneWorldQ).normalize();
+        }
+        rootPhalanx.bone.quaternion.slerp(_alignGoalQ, w);
+        rootPhalanx.bone.updateMatrixWorld(true);
+      }
     }
   };
 

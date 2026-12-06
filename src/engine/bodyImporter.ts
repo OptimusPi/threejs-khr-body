@@ -33,9 +33,19 @@ function buildHumanoidBoneAliasMap(): Record<string, VrmHumanoidBoneName> {
     J_Bip_C_Hips: 'hips', J_Bip_C_Spine: 'spine', J_Bip_C_Chest: 'chest',
     J_Bip_C_UpperChest: 'upperChest', J_Bip_C_Neck: 'neck', J_Bip_C_Head: 'head',
     J_Adj_L_FaceEye: 'leftEye', J_Adj_R_FaceEye: 'rightEye',
+    // MPFB / Unreal game-engine 53-bone rig
+    pelvis: 'hips',
+    spine_01: 'spine',
+    spine_02: 'chest',
+    spine_03: 'upperChest',
+    neck_01: 'neck',
+    head: 'head',
   };
 
-  for (const [side, Cap, S] of [['left', 'Left', 'L'], ['right', 'Right', 'R']] as const) {
+  for (const [side, Cap, S, mpfbS] of [
+    ['left', 'Left', 'L', 'l'],
+    ['right', 'Right', 'R', 'r'],
+  ] as const) {
     map[`${Cap}Shoulder`] = `${side}Shoulder`;
     map[`${Cap}Arm`] = `${side}UpperArm`;
     map[`${Cap}ForeArm`] = `${side}LowerArm`;
@@ -44,6 +54,15 @@ function buildHumanoidBoneAliasMap(): Record<string, VrmHumanoidBoneName> {
     map[`${Cap}Leg`] = `${side}LowerLeg`;
     map[`${Cap}Foot`] = `${side}Foot`;
     map[`${Cap}ToeBase`] = `${side}Toes`;
+
+    map[`clavicle_${mpfbS}`] = `${side}Shoulder`;
+    map[`upperarm_${mpfbS}`] = `${side}UpperArm`;
+    map[`lowerarm_${mpfbS}`] = `${side}LowerArm`;
+    map[`hand_${mpfbS}`] = `${side}Hand`;
+    map[`thigh_${mpfbS}`] = `${side}UpperLeg`;
+    map[`calf_${mpfbS}`] = `${side}LowerLeg`;
+    map[`foot_${mpfbS}`] = `${side}Foot`;
+    map[`ball_${mpfbS}`] = `${side}Toes`;
 
     map[`DEF-shoulder.${S}`] = `${side}Shoulder`;
     map[`DEF-upper_arm.${S}`] = `${side}UpperArm`;
@@ -64,19 +83,20 @@ function buildHumanoidBoneAliasMap(): Record<string, VrmHumanoidBoneName> {
     map[`J_Bip_${S}_ToeBase`] = `${side}Toes`;
 
     const fingers = [
-      ['Thumb', 'Thumb', 'thumb', ['Metacarpal', 'Proximal', 'Distal']],
-      ['Index', 'Index', 'f_index', ['Proximal', 'Intermediate', 'Distal']],
-      ['Middle', 'Middle', 'f_middle', ['Proximal', 'Intermediate', 'Distal']],
-      ['Ring', 'Ring', 'f_ring', ['Proximal', 'Intermediate', 'Distal']],
-      ['Little', 'Pinky', 'f_pinky', ['Proximal', 'Intermediate', 'Distal']],
+      ['Thumb', 'Thumb', 'thumb', 'thumb', ['Metacarpal', 'Proximal', 'Distal']],
+      ['Index', 'Index', 'f_index', 'index', ['Proximal', 'Intermediate', 'Distal']],
+      ['Middle', 'Middle', 'f_middle', 'middle', ['Proximal', 'Intermediate', 'Distal']],
+      ['Ring', 'Ring', 'f_ring', 'ring', ['Proximal', 'Intermediate', 'Distal']],
+      ['Little', 'Pinky', 'f_pinky', 'pinky', ['Proximal', 'Intermediate', 'Distal']],
     ] as const;
 
-    for (const [vrmF, mixF, defF, phalanges] of fingers) {
+    for (const [vrmF, mixF, defF, mpfbF, phalanges] of fingers) {
       phalanges.forEach((ph, i) => {
         const target = `${side}${vrmF}${ph}` as VrmHumanoidBoneName;
         map[`${Cap}Hand${mixF}${i + 1}`] = target;
         map[`DEF-${defF}.0${i + 1}.${S}`] = target;
         map[`J_Bip_${S}_${vrmF}${i + 1}`] = target;
+        map[`${mpfbF}_0${i + 1}_${mpfbS}`] = target;
       });
     }
   }
@@ -405,9 +425,22 @@ export async function importBodyAsset(
   let maxVerts = -1;
   let totalTriangles = 0;
 
+  const forceNearestAlbedo = /kolmo/i.test(name);
   sceneRoot.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
+    if (mesh.material) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        const std = mat as THREE.MeshStandardMaterial;
+        if (std.map && (forceNearestAlbedo || std.map.magFilter === THREE.NearestFilter)) {
+          std.map.magFilter = THREE.NearestFilter;
+          std.map.minFilter = THREE.NearestFilter;
+          std.map.generateMipmaps = false;
+          std.map.needsUpdate = true;
+        }
+      }
+    }
     if (mesh.geometry) {
       const tris = mesh.geometry.index
         ? Math.round(mesh.geometry.index.count / 3)
@@ -451,21 +484,31 @@ export async function importBodyAsset(
     localOff: [number, number, number]
   ): THREE.Object3D => {
     const existing = root.getObjectByName(id);
-    if (existing) { existing.userData.socketId = id; return existing; }
+    if (existing) {
+      existing.scale.set(1, 1, 1);
+      existing.userData.socketId = id;
+      return existing;
+    }
     const sock = new THREE.Object3D();
     sock.name = id;
     sock.position.set(localOff[0], localOff[1], localOff[2]);
+    sock.scale.set(1, 1, 1);
     sock.userData.socketId = id;
     (host ?? root).add(sock);
     return sock;
   };
 
   const h = effectiveAnthro.heightM;
+  const backHost = bones.upperChest ?? bones.chest ?? bones.spine;
   const sockets: Record<BodySocketId, THREE.Object3D> = {
     Socket_Hand_R: ensureSocket('Socket_Hand_R', bones.rightHand, [-0.025 * h, -0.01 * h, 0.015 * h]),
     Socket_Hand_L: ensureSocket('Socket_Hand_L', bones.leftHand, [0.025 * h, -0.01 * h, 0.015 * h]),
     Socket_Head: ensureSocket('Socket_Head', bones.head, [0, 0.045 * h, 0.045 * h]),
-    Socket_Back: ensureSocket('Socket_Back', bones.upperChest ?? bones.chest ?? bones.spine, [0, 0.012 * h, -0.08 * h]),
+    Socket_Back: ensureSocket('Socket_Back', backHost, [0, 0.012 * h, -0.08 * h]),
+    Socket_Grip_R: ensureSocket('Socket_Grip_R', bones.rightHand, [-m.handLen * 0.45, -0.012 * h, 0.012 * h]),
+    Socket_Grip_L: ensureSocket('Socket_Grip_L', bones.leftHand, [m.handLen * 0.45, -0.012 * h, 0.012 * h]),
+    Socket_Holster_Hip: ensureSocket('Socket_Holster_Hip', bones.hips, [-(m.hipHalfWidth * 1.25), 0.015 * h, 0.02 * h]),
+    Socket_Back_Sling: ensureSocket('Socket_Back_Sling', backHost, [0, 0.02 * h, -0.095 * h]),
   };
 
   const ragdollSpecs = buildRagdollSegmentSpecs(effectiveAnthro, m, effectiveAnthro.use2DofGimbals);

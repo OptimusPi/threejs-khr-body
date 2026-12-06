@@ -116,7 +116,7 @@ export function KolmogorovPeoplePanel() {
         </button>
       </div>
       <div className="text-[9px] font-mono text-[var(--ink-muted)]">
-        Invisible scaffold → barycentric Dreamcast++ proxy → rigged GLB → existing importer
+        Invisible scaffold → barycentric Kolmo proxy → rigged GLB → existing importer
       </div>
     </section>
   );

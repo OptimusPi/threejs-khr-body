@@ -20,15 +20,28 @@ export interface BuiltArmoryProp {
 const ALL_ANCHOR_IDS: readonly WeaponIkAnchorId[] = [
   'IK_Palm_Primary',
   'IK_Palm_Forend',
+  'IK_Palm_Secondary',
   'IK_Index_Trigger',
   'IK_Thumb_Safety',
+  'Socket_Grip_R',
+  'Socket_Grip_Offhand_L',
+  'IK_Thumb_Primary',
+  'IK_Index_Primary',
+  'IK_Middle_Primary',
+  'IK_Ring_Primary',
+  'IK_Little_Primary',
+  'IK_Thumb_Secondary',
+  'IK_Index_Secondary',
+  'IK_Middle_Secondary',
+  'IK_Ring_Secondary',
+  'IK_Little_Secondary',
   'Socket_Muzzle',
   'Socket_Eject',
   'Socket_LaserEmitter',
   'Socket_AdsEye',
 ];
 
-function collectAnchors(root: THREE.Object3D): Partial<Record<WeaponIkAnchorId, THREE.Object3D>> {
+export function collectArmoryAnchors(root: THREE.Object3D): Partial<Record<WeaponIkAnchorId, THREE.Object3D>> {
   const anchors: Partial<Record<WeaponIkAnchorId, THREE.Object3D>> = {};
   root.traverse((obj) => {
     for (const aid of ALL_ANCHOR_IDS) {
@@ -39,7 +52,16 @@ function collectAnchors(root: THREE.Object3D): Partial<Record<WeaponIkAnchorId, 
     if (obj.userData?.socketId === 'grip_primary' && !anchors.IK_Palm_Primary) {
       anchors.IK_Palm_Primary = obj;
     }
+    if (obj.userData?.socketId === 'grip_secondary' && !anchors.IK_Palm_Secondary) {
+      anchors.IK_Palm_Secondary = obj;
+    }
   });
+  if (!anchors.IK_Palm_Primary && anchors.Socket_Grip_R) {
+    anchors.IK_Palm_Primary = anchors.Socket_Grip_R;
+  }
+  if (!anchors.IK_Palm_Forend) {
+    anchors.IK_Palm_Forend = anchors.IK_Palm_Secondary ?? anchors.Socket_Grip_Offhand_L;
+  }
   return anchors;
 }
 
@@ -68,9 +90,12 @@ export function buildProceduralArmoryProp(
   built.root.updateMatrixWorld(true);
   const anchors: Partial<Record<WeaponIkAnchorId, THREE.Object3D>> = {
     ...built.ikNodes,
-    ...collectAnchors(built.root),
+    ...collectArmoryAnchors(built.root),
   };
-  const twoHanded = id !== 'pistol' && id !== 'revolver' && Boolean(anchors.IK_Palm_Forend);
+  const twoHanded =
+    id !== 'pistol' &&
+    id !== 'revolver' &&
+    Boolean(anchors.IK_Palm_Forend || anchors.IK_Palm_Secondary || anchors.Socket_Grip_Offhand_L);
 
   return {
     id,
@@ -95,14 +120,14 @@ export async function loadCustomArmoryGlbProp(name: string, buffer: ArrayBuffer)
   root.add(gltf.scene);
   root.updateMatrixWorld(true);
 
-  const anchors = collectAnchors(root);
+  const anchors = collectArmoryAnchors(root);
 
   return {
     id: 'custom-glb',
     label: name,
     root,
     anchors,
-    twoHanded: Boolean(anchors.IK_Palm_Forend),
+    twoHanded: Boolean(anchors.IK_Palm_Forend || anchors.IK_Palm_Secondary || anchors.Socket_Grip_Offhand_L),
     dispose: () => disposeObjectTree(root),
   };
 }

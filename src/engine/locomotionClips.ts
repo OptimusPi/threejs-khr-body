@@ -14,6 +14,11 @@ export const ECCTRL_CLIP_NAMES: readonly EcctrlAnimClipName[] = [
 const _q = new THREE.Quaternion();
 const _qSwing = new THREE.Quaternion();
 const _qDrop = new THREE.Quaternion();
+const _qDelta = new THREE.Quaternion();
+const _qParentInv = new THREE.Quaternion();
+const _qBoneWorld = new THREE.Quaternion();
+const _vUp = new THREE.Vector3();
+const _vLo = new THREE.Vector3();
 const _e = new THREE.Euler(0, 0, 0, 'XYZ');
 
 function quatTrackFromQuats(
@@ -42,7 +47,12 @@ function detectHorizontalTPose(bones: Partial<Record<VrmHumanoidBoneName, THREE.
   const up = bones.leftUpperArm;
   const lo = bones.leftLowerArm;
   if (!up || !lo) return false;
-  return Math.abs(lo.position.x) > Math.abs(lo.position.y) * 1.15;
+  up.updateWorldMatrix(true, true);
+  up.getWorldPosition(_vUp);
+  lo.getWorldPosition(_vLo);
+  const dx = Math.abs(_vLo.x - _vUp.x);
+  const dy = Math.abs(_vLo.y - _vUp.y);
+  return dx > dy * 1.15;
 }
 
 /**
@@ -88,6 +98,23 @@ export function generateEcctrlLocomotionClips(
     return eulerQuatTuple(0, -sign * bend, 0);
   };
 
+  const worldDeltaToLocal = (
+    key: VrmHumanoidBoneName,
+    worldTuple: [number, number, number, number]
+  ): [number, number, number, number] => {
+    const bone = bones[key];
+    if (!bone) return worldTuple;
+    _qDelta.set(worldTuple[0], worldTuple[1], worldTuple[2], worldTuple[3]);
+    bone.getWorldQuaternion(_qBoneWorld);
+    if (bone.parent) {
+      bone.parent.getWorldQuaternion(_qParentInv).invert();
+      _q.copy(_qParentInv).multiply(_qDelta).multiply(_qBoneWorld).normalize();
+    } else {
+      _q.copy(_qDelta).multiply(_qBoneWorld).normalize();
+    }
+    return [_q.x, _q.y, _q.z, _q.w];
+  };
+
   const buildClip = (
     clipName: EcctrlAnimClipName,
     duration: number,
@@ -106,7 +133,7 @@ export function generateEcctrlLocomotionClips(
         const bn = nameOf(k);
         if (!bn) continue;
         const arr = byBone.get(bn) ?? [];
-        arr.push(qTuple);
+        arr.push(worldDeltaToLocal(k, qTuple));
         byBone.set(bn, arr);
       }
     }

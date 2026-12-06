@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, ThreeEvent, useFrame } from '@react-three/fiber';
-import { Bounds, Grid, OrbitControls, useBounds } from '@react-three/drei';
+import { Bounds, Bvh, Grid, OrbitControls, useBounds } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { BuiltBodyRig, GarmentMetadata, GarmentPresetActionId } from '../types/bodySchema';
 import { SceneLighting } from './SceneLighting';
 import { SceneAssets } from './SceneAssets';
+import { LiveRagdollStage } from './LiveRagdollStage';
 import { useBodyStore } from '../store/useBodyStore';
+import { disposeKhrBundle, loadKhrGlb, type KhrAssetBundle } from '@khr3/core';
+import { exportBodyRagdollGlb, triggerBinaryDownload } from '../engine/bodyExporter';
 import {
   applySprayBrushToMask,
   buildAnatomicalGarmentBase,
@@ -31,7 +34,6 @@ import {
   transferSkinWeightsFromBody,
 } from '../engine/garment/garmentTransfer';
 import { exportGarmentGlb } from '../engine/garment/garmentExporter';
-import { triggerBinaryDownload } from '../engine/bodyExporter';
 
 const PRESET_ACTION_SET = new Set<string>([
   'preset-top',
@@ -59,6 +61,7 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
   const [showLodPreview, setShowLodPreview] = useState(false);
   const [polyPoints, setPolyPoints] = useState<THREE.Vector3[]>([]);
   const [maskVersion, setMaskVersion] = useState(0);
+  const [liveRagdollBundle, setLiveRagdollBundle] = useState<KhrAssetBundle | null>(null);
 
   const quadBaseRef = useRef<QuadMesh | null>(null);
   const armFilterRef = useRef<GarmentArmFilterMode>('exclude-all-arms');
@@ -116,6 +119,11 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
   const equipGarmentLayer = useBodyStore((s) => s.equipGarmentLayer);
   const clearEquippedGarments = useBodyStore((s) => s.clearEquippedGarments);
   const setStatusToast = useBodyStore((s) => s.setStatusToast);
+  const ragdollActive = useBodyStore((s) => s.ragdollActive);
+  const ragdollImpulseN = useBodyStore((s) => s.ragdollImpulseN);
+  const ragdollNudgeNonce = useBodyStore((s) => s.ragdollNudgeNonce);
+  const wearableAttachments = useBodyStore((s) => s.wearableAttachments);
+  const equippedGarments = useBodyStore((s) => s.equippedGarments);
 
   const maskRef = useRef<Float32Array>(new Float32Array(0));
   const maskPreviewGeo = useMemo(() => {
@@ -456,61 +464,153 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
 
   const activeDisplayGeo = showLodPreview && lodGeo ? lodGeo : garmentGeo;
 
+  // Compile clothed ragdoll (rig + wearables + equipped garments + active preview garment) for live drop in Clothes tab
+  useEffect(() => {
+    let cancelled = false;
+    if (!ragdollActive) {
+      setLiveRagdollBundle((prev) => {
+        if (prev) disposeKhrBundle(prev);
+        return null;
+      });
+      return;
+    }
+
+    let tempPreviewMesh: THREE.Mesh | null = null;
+    let tempPreviewMat: THREE.MeshStandardMaterial | null = null;
+    let tempPreviewGeo: THREE.BufferGeometry | null = null;
+
+    if (activeDisplayGeo) {
+      tempPreviewGeo = activeDisplayGeo.clone();
+      tempPreviewMat = new THREE.MeshStandardMaterial({
+        color: garmentColorHex,
+        roughness: garmentFabric === 'spandex' ? 0.35 : garmentFabric === 'armor' ? 0.3 : 0.78,
+        metalness: garmentFabric === 'armor' ? 0.6 : 0.04,
+        side: THREE.DoubleSide,
+      });
+      if (tempPreviewGeo.getAttribute('skinIndex') && tempPreviewGeo.getAttribute('skinWeight')) {
+        const sm = new THREE.SkinnedMesh(tempPreviewGeo, tempPreviewMat);
+        sm.name = 'ActivePreviewGarment_Ragdoll';
+        rig.root.updateMatrixWorld(true);
+        sm.bind(rig.skeleton, rig.root.matrixWorld);
+        tempPreviewMesh = sm;
+      } else {
+        tempPreviewMesh = new THREE.Mesh(tempPreviewGeo, tempPreviewMat);
+        tempPreviewMesh.name = 'ActivePreviewGarment_Ragdoll';
+      }
+      rig.root.add(tempPreviewMesh);
+    }
+
+    exportBodyRagdollGlb(rig, wearableAttachments)
+      .then(async ({ buffer, validation }) => {
+        if (cancelled || !validation.valid) return;
+        const loaded = await loadKhrGlb(buffer.slice(0));
+        if (cancelled) {
+          disposeKhrBundle(loaded);
+          return;
+        }
+        setLiveRagdollBundle((prev) => {
+          if (prev) disposeKhrBundle(prev);
+          return loaded;
+        });
+      })
+      .finally(() => {
+        if (tempPreviewMesh && tempPreviewMesh.parent === rig.root) {
+          rig.root.remove(tempPreviewMesh);
+        }
+        tempPreviewGeo?.dispose();
+        tempPreviewMat?.dispose();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    ragdollActive,
+    rig,
+    wearableAttachments,
+    equippedGarments,
+    activeDisplayGeo,
+    garmentColorHex,
+    garmentFabric,
+  ]);
+
+  useEffect(
+    () => () => {
+      setLiveRagdollBundle((prev) => {
+        if (prev) disposeKhrBundle(prev);
+        return null;
+      });
+    },
+    []
+  );
+
+  const showLiveRagdoll = ragdollActive && Boolean(liveRagdollBundle);
 
   return (
     <>
       <color attach="background" args={['#1b1f26']} />
-      <fog attach="fog" args={['#1b1f26', 20, 65]} />
       <SceneLighting />
 
       <Grid args={[12, 12]} cellSize={0.25} cellColor="#262c3a" sectionSize={1} sectionColor="#384359" />
 
-      <Bounds fit clip observe margin={1.2}>
-        <group
-        onPointerDown={(e: ThreeEvent<PointerEvent>) => {
-          if (e.object !== rig.skinnedMesh || e.button !== 0 || (garmentTool !== 'spray' && garmentTool !== 'erase')) return;
-          isPaintingRef.current = true;
-          setPainting(true);
-          if (controlsRef.current) controlsRef.current.enabled = false;
-          (e.nativeEvent.target as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
-          handlePointerPaint(e);
-        }}
-        onPointerMove={(e: ThreeEvent<PointerEvent>) => {
-          if (isPaintingRef.current) handlePointerPaint(e);
-        }}
-        onPointerUp={() => {
-          isPaintingRef.current = false;
-          setPainting(false);
-          if (controlsRef.current) controlsRef.current.enabled = true;
-        }}
-        onClick={handlePolygonClick}
-        >
-          <primitive object={rig.root} dispose={null} />
-        </group>
-        <FitRigBounds rig={rig} />
-      </Bounds>
-      <SceneAssets />
-
-
-
-      {polyPoints.map((pt, idx) => (
-        <mesh key={idx} position={[pt.x, pt.y, pt.z]}>
-          <sphereGeometry args={[0.014, 10, 8]} />
-          <meshBasicMaterial color="#38bdf8" />
-        </mesh>
-      ))}
-
-      {activeDisplayGeo && (
-        <mesh geometry={activeDisplayGeo} castShadow receiveShadow>
-          <meshStandardMaterial
-            color={garmentColorHex}
-            roughness={garmentFabric === 'spandex' ? 0.35 : garmentFabric === 'armor' ? 0.3 : 0.78}
-            metalness={garmentFabric === 'armor' ? 0.6 : 0.04}
-            wireframe={wireframe}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
+      {showLiveRagdoll && liveRagdollBundle && (
+        <LiveRagdollStage
+          bundle={liveRagdollBundle}
+          impulseN={ragdollImpulseN}
+          nudgeNonce={ragdollNudgeNonce}
+        />
       )}
+
+      <group visible={!showLiveRagdoll}>
+        <Bounds fit clip observe margin={1.2}>
+          <Bvh firstHitOnly>
+            <group
+              onPointerDown={(e: ThreeEvent<PointerEvent>) => {
+                if (e.object !== rig.skinnedMesh || e.button !== 0 || (garmentTool !== 'spray' && garmentTool !== 'erase')) return;
+                isPaintingRef.current = true;
+                setPainting(true);
+                if (controlsRef.current) controlsRef.current.enabled = false;
+                (e.nativeEvent.target as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
+                handlePointerPaint(e);
+              }}
+              onPointerMove={(e: ThreeEvent<PointerEvent>) => {
+                if (isPaintingRef.current) handlePointerPaint(e);
+              }}
+              onPointerUp={() => {
+                isPaintingRef.current = false;
+                setPainting(false);
+                if (controlsRef.current) controlsRef.current.enabled = true;
+              }}
+              onClick={handlePolygonClick}
+            >
+              <primitive object={rig.root} dispose={null} />
+            </group>
+          </Bvh>
+          <FitRigBounds rig={rig} />
+        </Bounds>
+        <Bvh firstHitOnly>
+          <SceneAssets />
+        </Bvh>
+
+        {polyPoints.map((pt, idx) => (
+          <mesh key={idx} position={[pt.x, pt.y, pt.z]}>
+            <sphereGeometry args={[0.014, 10, 8]} />
+            <meshBasicMaterial color="#38bdf8" />
+          </mesh>
+        ))}
+
+        {activeDisplayGeo && (
+          <mesh geometry={activeDisplayGeo} castShadow receiveShadow>
+            <meshStandardMaterial
+              color={garmentColorHex}
+              roughness={garmentFabric === 'spandex' ? 0.35 : garmentFabric === 'armor' ? 0.3 : 0.78}
+              metalness={garmentFabric === 'armor' ? 0.6 : 0.04}
+              wireframe={wireframe}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        )}
+      </group>
 
       <OrbitControls
         ref={controlsRef}

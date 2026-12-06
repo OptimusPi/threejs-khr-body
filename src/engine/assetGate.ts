@@ -10,6 +10,13 @@ import { bakeUniformScaleAndOrientation } from './anthropometrics';
 export type AssetGateKind = 'character' | 'clothing' | 'handheld' | 'vehicle' | 'building' | 'prop';
 export type AssetGateSizeAxis = 'x' | 'y' | 'z';
 
+export const CHARACTER_MIN_HEIGHT_M = 1.35;
+export const CHARACTER_MAX_HEIGHT_M = 2.15;
+
+export function isValidCharacterHeightM(heightM: number): boolean {
+  return Number.isFinite(heightM) && heightM >= CHARACTER_MIN_HEIGHT_M && heightM <= CHARACTER_MAX_HEIGHT_M;
+}
+
 export interface AssetGateBounds {
   readonly widthM: number;
   readonly heightM: number;
@@ -132,6 +139,14 @@ export async function transformAndExportGateAsset(
   const box = new THREE.Box3().setFromObject(scene);
   scene.position.y -= box.min.y;
   scene.updateMatrixWorld(true);
+  if (config.kind === 'character') {
+    const finalHeightM = box.max.y - box.min.y;
+    if (!isValidCharacterHeightM(finalHeightM)) {
+      throw new Error(
+        `Character height ${finalHeightM.toFixed(2)} m is outside the SI gate range (${CHARACTER_MIN_HEIGHT_M} m – ${CHARACTER_MAX_HEIGHT_M} m)`
+      );
+    }
+  }
 
   const exporter = new GLTFExporter();
   const result = await exporter.parseAsync(scene, {

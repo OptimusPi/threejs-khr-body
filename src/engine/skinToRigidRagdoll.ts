@@ -379,6 +379,10 @@ export function partitionSkinnedMeshToRagdoll(
     Socket_Hand_L: 'Ragdoll_Forearm_L',
     Socket_Head: 'Ragdoll_Head',
     Socket_Back: 'Ragdoll_Torso',
+    Socket_Grip_R: 'Ragdoll_Forearm_R',
+    Socket_Grip_L: 'Ragdoll_Forearm_L',
+    Socket_Holster_Hip: 'Ragdoll_Pelvis',
+    Socket_Back_Sling: 'Ragdoll_Torso',
   };
   for (const [sid, segId] of Object.entries(socketTarget) as Array<[BodySocketId, RagdollSegmentId]>) {
     const grp = ragdollNodes.get(segId);

@@ -43,6 +43,7 @@ export interface ParsedWearableAsset {
   fileName: string;
   scene: THREE.Group;
   tag: WearableAttachmentTag;
+  sourceBuffer?: ArrayBuffer;
   dispose: () => void;
 }
 
@@ -80,6 +81,7 @@ export async function parseWearableGlb(
     fileName,
     scene: root,
     tag,
+    sourceBuffer: buffer.slice(0),
     dispose: () => disposeObjectTree(root),
   };
 }

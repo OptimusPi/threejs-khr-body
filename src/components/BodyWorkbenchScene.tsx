@@ -1,20 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Grid, OrbitControls } from '@react-three/drei';
-import { CuboidCollider, RigidBody } from '@react-three/rapier';
+import { Bvh, Grid, OrbitControls } from '@react-three/drei';
+import { damp3, dampQ } from 'maath/easing';
 import {
-  KhrAssembly,
-  PhysicsWorld,
   disposeKhrBundle,
   loadKhrGlb,
   type KhrAssetBundle,
-  type KhrAssemblyHandle,
 } from '@khr3/core';
+import { LiveRagdollStage } from './LiveRagdollStage';
 import { BODY_SI, BODY_SOCKET_IDS, BuiltBodyRig } from '../types/bodySchema';
 import { bodyStandingHeight } from '../engine/anthropometrics';
 import { useBodyStore } from '../store/useBodyStore';
 import { createBodyFingerPoser } from '../engine/fingerPoser';
+import { resolveGripQuaternion } from '../engine/embodiedArms';
 import { applyForearmRollConstraint, solveTwoBoneIk } from '../engine/ikSolver';
 import { createSpringBoneSolver } from '../engine/springBoneSolver';
 import { buildProceduralArmoryProp, BuiltArmoryProp, loadCustomArmoryGlbProp } from '../engine/armoryProps';
@@ -33,44 +32,17 @@ const _poleL = new THREE.Vector3();
 const _weaponTargetPos = new THREE.Vector3();
 const _parentQuat = new THREE.Quaternion();
 const _gripWorldQuat = new THREE.Quaternion();
+const _resolvedGripQuat = new THREE.Quaternion();
 
 const SOCKET_COLORS: Record<string, string> = {
   Socket_Hand_R: '#f97316',
   Socket_Hand_L: '#a855f7',
   Socket_Head: '#38bdf8',
   Socket_Back: '#22c55e',
-};
-
-const LiveRagdollStage: React.FC<{
-  bundle: KhrAssetBundle;
-  impulseN: number;
-  nudgeNonce: number;
-}> = ({ bundle, impulseN, nudgeNonce }) => {
-  const asmRef = useRef<KhrAssemblyHandle | null>(null);
-  const lastNudgeRef = useRef(0);
-
-  useFrame(() => {
-    if (nudgeNonce === lastNudgeRef.current || !asmRef.current) return;
-    lastNudgeRef.current = nudgeNonce;
-    const torso =
-      asmRef.current.getBody('Ragdoll_Torso') ??
-      asmRef.current.getBody('Ragdoll_Pelvis');
-    if (torso) {
-      torso.applyImpulse(
-        { x: (Math.random() - 0.5) * impulseN * 0.4, y: impulseN * 0.45, z: -impulseN * 0.65 },
-        true
-      );
-    }
-  });
-
-  return (
-    <PhysicsWorld gravity={[0, -9.81, 0]}>
-      <RigidBody type="fixed" position={[0, -0.1, 0]} friction={0.85}>
-        <CuboidCollider args={[8, 0.1, 8]} />
-      </RigidBody>
-      <KhrAssembly ref={asmRef} bundle={bundle} position={[0, 0.08, 0]} />
-    </PhysicsWorld>
-  );
+  Socket_Grip_R: '#fb923c',
+  Socket_Grip_L: '#c084fc',
+  Socket_Holster_Hip: '#eab308',
+  Socket_Back_Sling: '#10b981',
 };
 
 const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
@@ -81,6 +53,11 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
   const activeActionRef = useRef<THREE.AnimationAction | null>(null);
   const lastShakeNonceRef = useRef(0);
   const weaponPropRef = useRef<BuiltArmoryProp | null>(null);
+  const smoothTargetRRef = useRef(new THREE.Vector3());
+  const smoothTargetLRef = useRef(new THREE.Vector3());
+  const smoothQuatRRef = useRef(new THREE.Quaternion());
+  const smoothQuatLRef = useRef(new THREE.Quaternion());
+  const ikInitRef = useRef({ right: false, left: false });
   const [liveRagdollBundle, setLiveRagdollBundle] = useState<KhrAssetBundle | null>(null);
 
   const workspace = useBodyStore((s) => s.workspace);
@@ -102,14 +79,16 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
     () => createSpringBoneSolver(rig.root, rig.springChains, rig.springColliders),
     [rig]
   );
-  const forearmRollBones = useMemo(
-    () => ({
+  const forearmRollBones = useMemo(() => {
+    rig.root.updateMatrixWorld(true);
+    return {
       left: (rig.root.getObjectByName('leftForearmRoll') as THREE.Bone | undefined) ?? rig.bones.leftLowerArm,
       right: (rig.root.getObjectByName('rightForearmRoll') as THREE.Bone | undefined) ?? rig.bones.rightLowerArm,
       axis: (rig.rollConstraints[0]?.rollAxis ?? 'X') as 'X' | 'Y' | 'Z',
-    }),
-    [rig]
-  );
+      restRightHandWorld: rig.bones.rightHand?.getWorldQuaternion(new THREE.Quaternion()),
+      restLeftHandWorld: rig.bones.leftHand?.getWorldQuaternion(new THREE.Quaternion()),
+    };
+  }, [rig]);
 
   // Build live @khr3/core ragdoll bundle whenever ragdoll test mode activates in the workbench
   useEffect(() => {
@@ -263,17 +242,31 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
 
       if (s.ikEnabled) {
         const b = rig.bones;
-        const primaryAnchor = prop.anchors.IK_Palm_Primary;
+        const primaryAnchor = prop.anchors.IK_Palm_Primary ?? prop.anchors.Socket_Grip_R;
         if (primaryAnchor && b.rightUpperArm && b.rightLowerArm && b.rightHand) {
           primaryAnchor.getWorldPosition(_targetR);
+          primaryAnchor.getWorldQuaternion(_gripWorldQuat);
+          if (!ikInitRef.current.right) {
+            smoothTargetRRef.current.copy(_targetR);
+            smoothQuatRRef.current.copy(_gripWorldQuat);
+            ikInitRef.current.right = true;
+          } else {
+            damp3(smoothTargetRRef.current, _targetR, 0.05, dt);
+            dampQ(smoothQuatRRef.current, _gripWorldQuat, 0.05, dt);
+          }
           _poleR.set(-0.24 * h, 0.65 * h, -0.09 * h);
-          solveTwoBoneIk(b.rightUpperArm, b.rightLowerArm, b.rightHand, _targetR, _poleR, 1.0);
+          solveTwoBoneIk(b.rightUpperArm, b.rightLowerArm, b.rightHand, smoothTargetRRef.current, _poleR, 1.0);
 
           // Align wrist grip orientation and distribute pronation twist via forearm roll constraint
           if (b.rightHand.parent) {
             b.rightHand.parent.getWorldQuaternion(_parentQuat);
-            primaryAnchor.getWorldQuaternion(_gripWorldQuat);
-            b.rightHand.quaternion.copy(_parentQuat.invert().multiply(_gripWorldQuat)).normalize();
+            resolveGripQuaternion(
+              smoothQuatRRef.current,
+              'right',
+              _resolvedGripQuat,
+              forearmRollBones.restRightHandWorld
+            );
+            b.rightHand.quaternion.copy(_parentQuat.invert().multiply(_resolvedGripQuat)).normalize();
           }
           if (forearmRollBones.right) {
             if (s.forearmRollEnabled) {
@@ -282,17 +275,36 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
               forearmRollBones.right.quaternion.identity();
             }
           }
+        } else {
+          ikInitRef.current.right = false;
         }
-        const forendAnchor = prop.anchors.IK_Palm_Forend;
+        const forendAnchor =
+          prop.anchors.IK_Palm_Forend ??
+          prop.anchors.IK_Palm_Secondary ??
+          prop.anchors.Socket_Grip_Offhand_L;
         if (s.twoHandIk && forendAnchor && b.leftUpperArm && b.leftLowerArm && b.leftHand) {
           forendAnchor.getWorldPosition(_targetL);
+          forendAnchor.getWorldQuaternion(_gripWorldQuat);
+          if (!ikInitRef.current.left) {
+            smoothTargetLRef.current.copy(_targetL);
+            smoothQuatLRef.current.copy(_gripWorldQuat);
+            ikInitRef.current.left = true;
+          } else {
+            damp3(smoothTargetLRef.current, _targetL, 0.05, dt);
+            dampQ(smoothQuatLRef.current, _gripWorldQuat, 0.05, dt);
+          }
           _poleL.set(0.22 * h, 0.64 * h, -0.07 * h);
-          solveTwoBoneIk(b.leftUpperArm, b.leftLowerArm, b.leftHand, _targetL, _poleL, 1.0);
+          solveTwoBoneIk(b.leftUpperArm, b.leftLowerArm, b.leftHand, smoothTargetLRef.current, _poleL, 1.0);
 
           if (b.leftHand.parent) {
             b.leftHand.parent.getWorldQuaternion(_parentQuat);
-            forendAnchor.getWorldQuaternion(_gripWorldQuat);
-            b.leftHand.quaternion.copy(_parentQuat.invert().multiply(_gripWorldQuat)).normalize();
+            resolveGripQuaternion(
+              smoothQuatLRef.current,
+              'left',
+              _resolvedGripQuat,
+              forearmRollBones.restLeftHandWorld
+            );
+            b.leftHand.quaternion.copy(_parentQuat.invert().multiply(_resolvedGripQuat)).normalize();
           }
           if (forearmRollBones.left) {
             if (s.forearmRollEnabled) {
@@ -301,11 +313,18 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
               forearmRollBones.left.quaternion.identity();
             }
           }
+        } else {
+          ikInitRef.current.left = false;
         }
+      } else {
+        ikInitRef.current.right = false;
+        ikInitRef.current.left = false;
       }
-      fingerPoser.apply(s.fingerPoseTag, s.triggerSqueeze, 1.0);
+      fingerPoser.apply(s.fingerPoseTag, s.triggerSqueeze, 1.0, prop.anchors);
     } else if (holder) {
       holder.visible = false;
+      ikInitRef.current.right = false;
+      ikInitRef.current.left = false;
     }
 
     const t = state.clock.elapsedTime;
@@ -376,7 +395,6 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
   return (
     <>
       <color attach="background" args={['#1b1f26']} />
-      <fog attach="fog" args={['#1b1f26', 20, 65]} />
       <SceneLighting />
 
       <Grid
@@ -400,8 +418,10 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
       )}
 
       <group ref={stageRef} visible={!showLiveRagdoll}>
-        <primitive object={rig.root} dispose={null} />
-        <SceneAssets />
+        <Bvh firstHitOnly>
+          <primitive object={rig.root} dispose={null} />
+          <SceneAssets />
+        </Bvh>
         <group ref={weaponHolderRef} />
         <WearableFxEmitters rig={rig} />
 

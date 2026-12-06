@@ -18,6 +18,28 @@ export function bodyEyeOffsetY(b: BodySiConstants = BODY_SI): number {
   return b.eyeHeight - bodyRestCenterY(b);
 }
 
+/**
+ * Keeps Ecctrl `capsuleRadius` (0.30 m) and `floatHeight` (0.15 m) in fixed SI constants
+ * and adjusts only `capsuleHalfHeight` so tall/short characters never float or sink.
+ */
+export function fitBodySiToHeight(heightM: number, base: BodySiConstants = BODY_SI): BodySiConstants {
+  const safeHeight = Number.isFinite(heightM) ? Math.max(0.5, heightM) : bodyStandingHeight(base);
+  const capsuleRadius = base.capsuleRadius;
+  const floatHeight = base.floatHeight;
+  const capsuleHalfHeight = Math.max(0.15, (safeHeight - 2 * capsuleRadius - floatHeight) * 0.5);
+  const restCenterY = floatHeight + capsuleRadius + capsuleHalfHeight;
+  const baseStanding = bodyStandingHeight(base);
+  const ratio = safeHeight / baseStanding;
+  return Object.freeze({
+    capsuleHalfHeight,
+    capsuleRadius,
+    floatHeight,
+    eyeHeight: Math.max(restCenterY + 0.08, base.eyeHeight * ratio),
+    firstPersonDistance: base.firstPersonDistance,
+    thirdPersonDistance: base.thirdPersonDistance * ratio,
+  });
+}
+
 export interface ComputedBodyMetrics {
   heightM: number;
   eyeHeightM: number;

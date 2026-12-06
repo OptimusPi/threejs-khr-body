@@ -22,20 +22,31 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 2500,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/@dimforge/rapier3d-compat')) return 'rapier-wasm';
-          if (id.includes('node_modules/@pixiv/three-vrm')) return 'three-vrm';
-          if (
-            id.includes('node_modules/@react-three/') ||
-            id.includes('node_modules/@pinkaphant/ecctrl') ||
-            id.includes('node_modules/@khr3/')
-          ) {
-            return 'r3f-khr-ecosystem';
-          }
-          if (id.includes('node_modules/three/')) return 'three-core';
-          return undefined;
+        codeSplitting: {
+          groups: [
+            {
+              name: 'rapier',
+              test: /@dimforge\/rapier3d-compat|@react-three\/rapier/,
+              priority: 40,
+            },
+            {
+              name: 'vrm',
+              test: /@pixiv\/three-vrm/,
+              priority: 30,
+            },
+            {
+              name: 'three',
+              test: /\/node_modules\/three\/|three-stdlib|three-mesh-bvh/,
+              priority: 20,
+            },
+            {
+              name: 'r3f',
+              test: /@react-three\/fiber|@react-three\/drei|@pinkaphant\/ecctrl|@khr3\//,
+              priority: 10,
+            },
+          ],
         },
       },
     },

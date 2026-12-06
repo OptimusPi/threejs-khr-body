@@ -1,7 +1,7 @@
 export { generatePerson } from './generatePerson';
 export { exportPersonGLB } from './exportPerson';
 export { createAnatomicalScaffold } from './anatomicalScaffold';
-export { createDreamcastProxy } from './proxyTopology';
+export { createKolmoProxy } from './proxyTopology';
 export { bindVerticesToScaffold, deformVertices } from './barycentricBind';
 export {
   DEFAULT_PERSON_PARAMETERS,

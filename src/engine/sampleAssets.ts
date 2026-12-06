@@ -1,9 +1,34 @@
 import { AnthropometricSpec, BuiltBodyRig, WearableAttachmentTag } from '../types/bodySchema';
-import { importBodyAsset } from '@khr3/kolmo';
+import { importBodyAsset } from './bodyImporter';
 import { ParsedWearableAsset, parseWearableGlb } from './wearableImporter';
 
 export const DEFAULT_SAMPLE_BASEMESH_URL = '/samples/tripo_basemesh.glb';
 export const DEFAULT_SAMPLE_BASEMESH_NAME = 'tripo_basemesh.glb';
+
+export interface KolmoCharacterPreset {
+  readonly id: 'kolmo-female' | 'kolmo-male';
+  readonly label: string;
+  readonly fileName: string;
+  readonly url: string;
+  readonly heightM: number;
+}
+
+export const KOLMO_CHARACTER_PRESETS: readonly KolmoCharacterPreset[] = [
+  {
+    id: 'kolmo-female',
+    label: 'Kolmo Female (1.704m)',
+    fileName: 'kolmo-female-tpose.glb',
+    url: '/models/kolmo/kolmo-female-tpose.glb',
+    heightM: 1.704,
+  },
+  {
+    id: 'kolmo-male',
+    label: 'Kolmo Male (1.826m)',
+    fileName: 'kolmo-male-tpose.glb',
+    url: '/models/kolmo/kolmo-male-tpose.glb',
+    heightM: 1.826,
+  },
+] as const;
 
 export interface SampleWearablePreset {
   id: string;
@@ -153,6 +178,18 @@ export async function loadSampleBasemeshRig(
 ): Promise<BuiltBodyRig> {
   const buf = await fetchSampleGlbBuffer(DEFAULT_SAMPLE_BASEMESH_URL);
   return importBodyAsset(DEFAULT_SAMPLE_BASEMESH_NAME, buf, anthropometrics);
+}
+
+export async function loadKolmoCharacterBuffer(preset: KolmoCharacterPreset): Promise<ArrayBuffer> {
+  return fetchSampleGlbBuffer(preset.url);
+}
+
+export async function loadSampleKolmoRig(
+  preset: KolmoCharacterPreset,
+  anthropometrics: AnthropometricSpec
+): Promise<BuiltBodyRig> {
+  const buf = await loadKolmoCharacterBuffer(preset);
+  return importBodyAsset(preset.fileName, buf, anthropometrics);
 }
 
 export async function loadSampleWearablePreset(

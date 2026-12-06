@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createAnatomicalScaffold, createPersonMetrics } from './anatomicalScaffold';
 import { bindVerticesToScaffold, deformVertices } from './barycentricBind';
-import { createDreamcastProxy } from './proxyTopology';
+import { createKolmoProxy } from './proxyTopology';
 import { createRiggedProxy } from './rig';
 import {
   DEFAULT_PERSON_PARAMETERS,
@@ -14,7 +14,7 @@ export function generatePerson(input: Partial<PersonParameters> = {}): Generated
   const parameters = resolvePersonParameters(input);
   const restParameters = resolvePersonParameters(DEFAULT_PERSON_PARAMETERS);
   const restScaffoldGeometry = createAnatomicalScaffold(restParameters);
-  const restProxyGeometry = createDreamcastProxy(restParameters);
+  const restProxyGeometry = createKolmoProxy(restParameters);
 
   try {
     const restPositions = restProxyGeometry.getAttribute('position');

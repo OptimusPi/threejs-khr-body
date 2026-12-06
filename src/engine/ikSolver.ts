@@ -21,6 +21,8 @@ const _localDir = new THREE.Vector3();
 const _twistAxis = new THREE.Vector3();
 const _qTwist = new THREE.Quaternion();
 const _qSwing = new THREE.Quaternion();
+const _qSourceDelta = new THREE.Quaternion();
+const _qSourceRestInv = new THREE.Quaternion();
 
 /**
  * Exact analytical law-of-cosines 2-bone IK solver (`root -> mid -> end`) with pole-vector
@@ -152,11 +154,16 @@ export function applyForearmRollConstraint(
     restQuat = targetBone.quaternion.clone();
     targetBone.userData.__restRollQuat = restQuat;
   }
+  let restSourceQuat = sourceBone.userData.__restSourceRollQuat as THREE.Quaternion | undefined;
+  if (!restSourceQuat) {
+    restSourceQuat = sourceBone.quaternion.clone();
+    sourceBone.userData.__restSourceRollQuat = restSourceQuat;
+  }
 
-  // Swing-twist decomposition of sourceBone.quaternion around _twistAxis
-  const q = sourceBone.quaternion;
-  const dot = q.x * _twistAxis.x + q.y * _twistAxis.y + q.z * _twistAxis.z;
-  _qTwist.set(_twistAxis.x * dot, _twistAxis.y * dot, _twistAxis.z * dot, q.w);
+  // Swing-twist decomposition of sourceBone delta rotation relative to rest pose around _twistAxis
+  _qSourceDelta.copy(_qSourceRestInv.copy(restSourceQuat).invert()).multiply(sourceBone.quaternion);
+  const dot = _qSourceDelta.x * _twistAxis.x + _qSourceDelta.y * _twistAxis.y + _qSourceDelta.z * _twistAxis.z;
+  _qTwist.set(_twistAxis.x * dot, _twistAxis.y * dot, _twistAxis.z * dot, _qSourceDelta.w);
   const len = _qTwist.length();
   if (len < 1e-6) {
     targetBone.quaternion.copy(restQuat);

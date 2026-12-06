@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Grid, useAnimations } from '@react-three/drei';
+import { Bvh, Grid, useAnimations } from '@react-three/drei';
 import { CuboidCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier';
 import {
   KhrAssembly,
@@ -11,7 +11,6 @@ import {
   type KhrAssetBundle,
   type KhrAssemblyHandle,
 } from '@khr3/core';
-import { scaleBodySiForHeight } from '@khr3/body';
 import { KhrBody, setFirstPersonHeadCull, type KhrBodyHandle } from '@khr3/body/react';
 import {
   KhrLauncher,
@@ -28,7 +27,7 @@ import {
   type EcctrlHandle,
 } from '@pinkaphant/ecctrl';
 import { ArmoryArchetypePropId, BuiltBodyRig, RagdollSegmentId } from '../types/bodySchema';
-import { bodyRestCenterY } from '../engine/anthropometrics';
+import { bodyRestCenterY, fitBodySiToHeight } from '../engine/anthropometrics';
 import { buildProceduralArmoryProp, type BuiltArmoryProp } from '../engine/armoryProps';
 import { exportBodyRagdollGlb } from '../engine/bodyExporter';
 import { createBodyFingerPoser } from '../engine/fingerPoser';
@@ -241,7 +240,7 @@ const EcctrlAnimatedBody: React.FC<{
   }, [mixer, canPlayNext]);
 
   const playerSi = useMemo(
-    () => scaleBodySiForHeight(rig.anthropometrics.heightM),
+    () => fitBodySiToHeight(rig.anthropometrics.heightM),
     [rig.anthropometrics.heightM]
   );
   const restY = bodyRestCenterY(playerSi);
@@ -265,8 +264,12 @@ const EcctrlAnimatedBody: React.FC<{
       holder.position.set(-0.075 * h, 0.76 * h, 0.19 * h);
       holder.rotation.set(localPitch, 0, 0);
       holder.updateMatrixWorld(true);
-      primaryAnchor = prop.anchors.IK_Palm_Primary ?? null;
-      supportAnchor = prop.anchors.IK_Palm_Forend ?? null;
+      primaryAnchor = prop.anchors.IK_Palm_Primary ?? prop.anchors.Socket_Grip_R ?? null;
+      supportAnchor =
+        prop.anchors.IK_Palm_Forend ??
+        prop.anchors.IK_Palm_Secondary ??
+        prop.anchors.Socket_Grip_Offhand_L ??
+        null;
     } else if (perspective === 'first') {
       const ctrl = bodyRef.current?.ecctrl;
       if (ctrl) bodyRef.current?.syncCameraStep(ctrl.currPos);
@@ -277,8 +280,15 @@ const EcctrlAnimatedBody: React.FC<{
         viewModel.updateMatrixWorld(true);
       }
       const launcherScene = launcherRef.current?.bundle?.scene;
-      primaryAnchor = launcherScene?.getObjectByName('IK_Palm_Primary') ?? null;
-      supportAnchor = launcherScene?.getObjectByName('IK_Palm_Forend') ?? null;
+      primaryAnchor =
+        launcherScene?.getObjectByName('IK_Palm_Primary') ??
+        launcherScene?.getObjectByName('Socket_Grip_R') ??
+        null;
+      supportAnchor =
+        launcherScene?.getObjectByName('IK_Palm_Forend') ??
+        launcherScene?.getObjectByName('IK_Palm_Secondary') ??
+        launcherScene?.getObjectByName('Socket_Grip_Offhand_L') ??
+        null;
     }
 
     rig.root.getWorldQuaternion(_charWorldQuat);
@@ -296,7 +306,9 @@ const EcctrlAnimatedBody: React.FC<{
         : arenaWeapon === 'shotgun'
           ? 'forend_pump'
           : 'forend_vertical',
-      0.35
+      0.35,
+      dt,
+      perspective === 'third' ? prop?.anchors : undefined
     );
 
     const s = useBodyStore.getState();
@@ -604,7 +616,7 @@ const ArenaWorld: React.FC<{
   }, [builtDummies]);
 
   const playerSi = useMemo(
-    () => scaleBodySiForHeight(rig.anthropometrics.heightM),
+    () => fitBodySiToHeight(rig.anthropometrics.heightM),
     [rig.anthropometrics.heightM]
   );
 
@@ -792,6 +804,7 @@ const ArenaWorld: React.FC<{
       camera.getWorldDirection(_rayDir);
       _raycaster.set(_rayOrigin, _rayDir);
       _raycaster.far = 90;
+      (_raycaster as THREE.Raycaster & { firstHitOnly?: boolean }).firstHitOnly = true;
 
       const candidates: THREE.Object3D[] = [];
       dummyStates.forEach((ds, idx) => {
@@ -903,13 +916,14 @@ const ArenaWorld: React.FC<{
   return (
     <>
       <color attach="background" args={['#1b1f26']} />
-      <fog attach="fog" args={['#1b1f26', 24, 75]} />
       <SceneLighting contactScale={40} />
 
       <BallisticTracerPool slotsRef={tracerSlotsRef} />
 
       <PhysicsWorld gravity={[0, -9.81, 0]}>
-        <SceneAssets physical />
+        <Bvh firstHitOnly>
+          <SceneAssets physical />
+        </Bvh>
         {/* Arena Floor + Tactical Cover Walls + Elevated Stairs Platform + Backstop */}
         <RigidBody type="fixed" colliders={false}>
           <CuboidCollider args={[28, 0.25, 28]} position={[0, -0.25, 0]} />
@@ -955,52 +969,54 @@ const ArenaWorld: React.FC<{
         </RigidBody>
 
         {/* Dynamic Shootable & Kickable Rapier Crates */}
-        {[
-          [-1.8, 0.35, 3.0],
-          [1.8, 0.35, 3.0],
-          [-2.6, 0.35, 11.0],
-          [2.8, 0.35, 12.2],
-        ].map(([cx, cy, cz], idx) => (
-          <RigidBody
-            key={idx}
-            ref={(rb) => {
-              crateBodyRefs.current[idx] = rb;
-            }}
-            position={[cx, cy, cz]}
-            mass={7.5}
-          >
-            <mesh
-              ref={(m) => {
-                crateMeshRefs.current[idx] = m;
+        <Bvh firstHitOnly>
+          {[
+            [-1.8, 0.35, 3.0],
+            [1.8, 0.35, 3.0],
+            [-2.6, 0.35, 11.0],
+            [2.8, 0.35, 12.2],
+          ].map(([cx, cy, cz], idx) => (
+            <RigidBody
+              key={idx}
+              ref={(rb) => {
+                crateBodyRefs.current[idx] = rb;
               }}
-              userData={{ crateIdx: idx }}
-              castShadow
-              receiveShadow
+              position={[cx, cy, cz]}
+              mass={7.5}
             >
-              <boxGeometry args={[0.62, 0.62, 0.62]} />
-              <meshStandardMaterial color="#d97706" roughness={0.68} />
-            </mesh>
-          </RigidBody>
-        ))}
+              <mesh
+                ref={(m) => {
+                  crateMeshRefs.current[idx] = m;
+                }}
+                userData={{ crateIdx: idx }}
+                castShadow
+                receiveShadow
+              >
+                <boxGeometry args={[0.62, 0.62, 0.62]} />
+                <meshStandardMaterial color="#d97706" roughness={0.68} />
+              </mesh>
+            </RigidBody>
+          ))}
 
-        {/* 4 Shootable u32 Kolmogorov Target Characters -> Instant 13-Body KhrAssembly Ragdolls! */}
-        {builtDummies.map((dummy, idx) => {
-          const st = dummyStates[idx];
-          const bundle = dummyRagdollBundles[dummy.spec.id];
-          if (st?.ragdolled && bundle) {
-            return (
-              <RagdolledDummyActor
-                key={`${dummy.spec.id}-rag-${arenaResetNonce}`}
-                bundle={bundle}
-                position={dummy.spec.position}
-                rotationY={dummy.spec.rotationY}
-                hitSegment={st.hitSegment}
-                impulseVec={st.impulseVec}
-              />
-            );
-          }
-          return <StandingDummyActor key={`${dummy.spec.id}-stand-${arenaResetNonce}`} dummy={dummy} />;
-        })}
+          {/* 4 Shootable u32 Kolmogorov Target Characters -> Instant 13-Body KhrAssembly Ragdolls! */}
+          {builtDummies.map((dummy, idx) => {
+            const st = dummyStates[idx];
+            const bundle = dummyRagdollBundles[dummy.spec.id];
+            if (st?.ragdolled && bundle) {
+              return (
+                <RagdolledDummyActor
+                  key={`${dummy.spec.id}-rag-${arenaResetNonce}`}
+                  bundle={bundle}
+                  position={dummy.spec.position}
+                  rotationY={dummy.spec.rotationY}
+                  hitSegment={st.hitSegment}
+                  impulseVec={st.impulseVec}
+                />
+              );
+            }
+            return <StandingDummyActor key={`${dummy.spec.id}-stand-${arenaResetNonce}`} dummy={dummy} />;
+          })}
+        </Bvh>
 
         {/* Embodied 1P / 3P Shooter Player on @khr3/body + @khr3/launchers + @pinkaphant/ecctrl */}
         <KhrBody

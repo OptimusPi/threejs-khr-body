@@ -1,20 +1,30 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useShallow } from 'zustand/react/shallow';
-import { Crosshair, Download, PanelRight, Play, Shirt, Sparkles, Upload } from 'lucide-react';
+import { Crosshair, Download, FolderOpen, PanelRight, Play, Save, Shirt, Sparkles, Upload } from 'lucide-react';
 import { BodyWorkspaceMode, BuiltBodyRig } from './types/bodySchema';
 import { useBodyStore } from './store/useBodyStore';
-import { importBodyAsset } from '@khr3/kolmo';
+import { importBodyAsset } from './engine/bodyImporter';
 import { retargetBvhToBody } from './engine/bvhImporter';
 import { mountWearableOnRig, parseWardrobeManifest, parseWearableGlb } from './engine/wearableImporter';
 import { exportBodyRagdollGlb, exportBodyVrmGlb, triggerBinaryDownload } from './engine/bodyExporter';
 import {
+  KOLMO_CHARACTER_PRESETS,
+  loadKolmoCharacterBuffer,
   loadSampleWearablePreset,
   SAMPLE_WEARABLE_PRESETS,
+  type KolmoCharacterPreset,
 } from './engine/sampleAssets';
-import { BodyWorkbenchScene } from './components/BodyWorkbenchScene';
-import { ArenaGymnasiumScene } from './components/ArenaGymnasiumScene';
-import { GarmentAtelierScene } from './components/GarmentAtelierScene';
+import {
+  buildBodyProjectDocument,
+  deserializeGarmentGeometry,
+  loadBodyProjectFromStorage,
+  parseBodyProject,
+  restoreWearablesFromProject,
+  saveBodyProjectToStorage,
+  serializeBodyProject,
+  type BodyProjectDocumentV1,
+} from './engine/bodyProject';
 import { BodyLabDock } from './components/BodyLabDock';
 import { AssetGateModal } from './components/AssetGateModal';
 import {
@@ -22,8 +32,18 @@ import {
   transformAndExportGateAsset,
   type AssetGateTransform,
   type GateAsset,
-} from '@khr3/kolmo';
+} from './engine/assetGate';
 import { disposeObjectTree } from './engine/materials';
+
+const BodyWorkbenchScene = lazy(() =>
+  import('./components/BodyWorkbenchScene').then((m) => ({ default: m.BodyWorkbenchScene }))
+);
+const ArenaGymnasiumScene = lazy(() =>
+  import('./components/ArenaGymnasiumScene').then((m) => ({ default: m.ArenaGymnasiumScene }))
+);
+const GarmentAtelierScene = lazy(() =>
+  import('./components/GarmentAtelierScene').then((m) => ({ default: m.GarmentAtelierScene }))
+);
 
 const WORKSPACE_TABS: Array<{ id: BodyWorkspaceMode; label: string; icon: React.ReactNode }> = [
   { id: 'garment', label: 'Clothes', icon: <Shirt className="w-3.5 h-3.5 shrink-0" /> },
@@ -35,8 +55,10 @@ const WORKSPACE_TABS: Array<{ id: BodyWorkspaceMode; label: string; icon: React.
 export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const wearableInputRef = useRef<HTMLInputElement | null>(null);
+  const projectInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const seededStarterRef = useRef(false);
+  const projectRestoredRef = useRef(false);
 
   const [exporting, setExporting] = useState<'ragdoll' | 'vrm' | null>(null);
   const [activeRig, setActiveRig] = useState<BuiltBodyRig | null>(null);
@@ -52,6 +74,8 @@ export default function App() {
     uploadedBody,
     equippedGarments,
     wearableAttachments,
+    previewClip,
+    weaponProp,
     statusToast,
   } = useBodyStore(
     useShallow((s) => ({
@@ -62,6 +86,8 @@ export default function App() {
       uploadedBody: s.uploadedBody,
       equippedGarments: s.equippedGarments,
       wearableAttachments: s.wearableAttachments,
+      previewClip: s.previewClip,
+      weaponProp: s.weaponProp,
       statusToast: s.statusToast,
     }))
   );
@@ -133,11 +159,50 @@ export default function App() {
     };
   }, [uploadedBody, scaleMultiplier, totalMassKg, use2DofGimbals, setStatusToast]);
 
-  // Seed starter sample wearables once on initial boot so KHR tagging & binding are immediately live
+  const applyProjectDocument = async (doc: BodyProjectDocumentV1, notify = true) => {
+    const store = useBodyStore.getState();
+    store.setWorkspace(doc.workspace);
+    store.patchAnthropometrics(doc.anthropometrics);
+    store.setPreviewClip(doc.clip);
+    if (store.wireframe !== doc.wireframe) store.toggleFlag('wireframe');
+    store.setWeaponProp(doc.equippedArmoryId);
+    store.clearEquippedGarments();
+    for (const g of doc.equippedGarments) {
+      store.equipGarmentLayer({
+        id: g.id,
+        name: g.name,
+        layerIndex: g.layerIndex,
+        fabric: g.fabric,
+        colorHex: g.colorHex,
+        geometry: deserializeGarmentGeometry(g.geometry),
+      });
+    }
+    const restoredWearables = await restoreWearablesFromProject(doc.wearableAttachments);
+    if (restoredWearables.length > 0 || doc.wearableAttachments.length === 0) {
+      store.setWearableAttachments(restoredWearables);
+    }
+    if (notify) {
+      store.setStatusToast({ tone: 'ok', message: 'Loaded .kolmo-body.json project.' });
+    }
+  };
+
+  // Restore saved project from localStorage (or seed starter wearables once on initial boot)
   useEffect(() => {
     if (seededStarterRef.current) return;
     seededStarterRef.current = true;
     let cancelled = false;
+
+    const saved = loadBodyProjectFromStorage();
+    if (saved) {
+      void applyProjectDocument(saved, false).finally(() => {
+        if (!cancelled) projectRestoredRef.current = true;
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    projectRestoredRef.current = true;
     const starters = SAMPLE_WEARABLE_PRESETS.filter((p) => p.defaultStarter);
     Promise.all(starters.map((p) => loadSampleWearablePreset(p)))
       .then((loaded) => {
@@ -152,6 +217,22 @@ export default function App() {
       cancelled = true;
     };
   }, [setWearableAttachments]);
+
+  // Auto-persist workspace, anthropometrics, clip, wireframe, garments, wearables & armory ID
+  useEffect(() => {
+    if (!projectRestoredRef.current) return;
+    const doc = buildBodyProjectDocument({
+      workspace,
+      anthropometrics,
+      clip: previewClip,
+      wireframe,
+      equippedGarments,
+      wearableAttachments,
+      equippedArmoryId: weaponProp,
+      includeBinaryPayloads: false,
+    });
+    saveBodyProjectToStorage(doc);
+  }, [workspace, anthropometrics, previewClip, wireframe, equippedGarments, wearableAttachments, weaponProp]);
 
   useEffect(() => {
     return () => {
@@ -356,6 +437,27 @@ export default function App() {
 
   const slugOf = (rig: BuiltBodyRig) => rig.label.replace(/\.(glb|vrm)$/i, '').replace(/[^a-zA-Z0-9_-]/g, '_');
 
+  const handleLoadKolmoPreset = async (preset: KolmoCharacterPreset) => {
+    try {
+      const buffer = await loadKolmoCharacterBuffer(preset);
+      useBodyStore.getState().patchAnthropometrics({
+        heightM: preset.heightM,
+        scaleMultiplier: 1.0,
+      });
+      setUploadedBody({
+        name: preset.fileName,
+        ext: 'glb',
+        buffer,
+        uploadedAt: Date.now(),
+      });
+    } catch (error) {
+      setStatusToast({
+        tone: 'error',
+        message: `Failed to load ${preset.label}: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  };
+
   const handleExportRagdoll = async () => {
     if (!activeRig) return;
     setExporting('ragdoll');
@@ -378,6 +480,35 @@ export default function App() {
       });
     } finally {
       setExporting(null);
+    }
+  };
+
+  const handleSaveProject = () => {
+    const doc = buildBodyProjectDocument({
+      workspace,
+      anthropometrics,
+      clip: previewClip,
+      wireframe,
+      equippedGarments,
+      wearableAttachments,
+      equippedArmoryId: weaponProp,
+      includeBinaryPayloads: true,
+    });
+    const json = serializeBodyProject(doc);
+    const buf = new TextEncoder().encode(json).buffer;
+    triggerBinaryDownload(buf, 'character.kolmo-body.json', 'application/json');
+    setStatusToast({ tone: 'ok', message: 'Saved character.kolmo-body.json.' });
+  };
+
+  const handleLoadProjectFile = async (file: File) => {
+    try {
+      const doc = parseBodyProject(await file.text());
+      await applyProjectDocument(doc, true);
+    } catch (error) {
+      setStatusToast({
+        tone: 'error',
+        message: `Project load failed: ${error instanceof Error ? error.message : String(error)}`,
+      });
     }
   };
 
@@ -479,6 +610,17 @@ export default function App() {
             }}
           />
           <input
+            ref={projectInputRef}
+            type="file"
+            accept=".json,.kolmo-body.json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleLoadProjectFile(f);
+              e.target.value = '';
+            }}
+          />
+          <input
             ref={(el) => {
               folderInputRef.current = el;
               el?.setAttribute('webkitdirectory', '');
@@ -508,6 +650,26 @@ export default function App() {
           >
             <Shirt className="w-3 h-3 shrink-0" />
             <span>+ Wearable</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveProject}
+            title="Save .kolmo-body.json project"
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--surface-control)] border border-[var(--border-hairline)] text-[var(--ink-primary)] hover:border-[var(--ink-muted)] cursor-pointer whitespace-nowrap"
+          >
+            <Save className="w-3 h-3 shrink-0" />
+            <span>Save</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => projectInputRef.current?.click()}
+            title="Load .kolmo-body.json project"
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--surface-control)] border border-[var(--border-hairline)] text-[var(--ink-primary)] hover:border-[var(--ink-muted)] cursor-pointer whitespace-nowrap"
+          >
+            <FolderOpen className="w-3 h-3 shrink-0" />
+            <span>Load</span>
           </button>
 
           <button
@@ -561,11 +723,23 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="mt-1 flex items-center gap-2 rounded border border-[var(--accent-signal)] bg-[var(--accent-signal)] px-3 py-2 text-xs font-semibold text-[var(--surface-canvas)]"
+                  className="mt-1 flex items-center gap-2 rounded border border-[var(--accent-signal)] bg-[var(--accent-signal)] px-3 py-2 text-xs font-semibold text-[var(--surface-canvas)] cursor-pointer"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   Choose T-pose file
                 </button>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {KOLMO_CHARACTER_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => void handleLoadKolmoPreset(preset)}
+                      className="rounded border border-[var(--border-hairline)] bg-[var(--surface-control)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--ink-primary)] hover:border-[var(--accent-signal)] cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           ) : (

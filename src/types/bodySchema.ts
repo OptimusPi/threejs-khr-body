@@ -23,6 +23,10 @@ export const BODY_SOCKET_IDS = Object.freeze([
   'Socket_Hand_L',
   'Socket_Head',
   'Socket_Back',
+  'Socket_Grip_R',
+  'Socket_Grip_L',
+  'Socket_Holster_Hip',
+  'Socket_Back_Sling',
 ] as const);
 
 export type BodySocketId = (typeof BODY_SOCKET_IDS)[number];
@@ -30,8 +34,21 @@ export type BodySocketId = (typeof BODY_SOCKET_IDS)[number];
 export type WeaponIkAnchorId =
   | 'IK_Palm_Primary'
   | 'IK_Palm_Forend'
+  | 'IK_Palm_Secondary'
   | 'IK_Index_Trigger'
   | 'IK_Thumb_Safety'
+  | 'Socket_Grip_R'
+  | 'Socket_Grip_Offhand_L'
+  | 'IK_Thumb_Primary'
+  | 'IK_Index_Primary'
+  | 'IK_Middle_Primary'
+  | 'IK_Ring_Primary'
+  | 'IK_Little_Primary'
+  | 'IK_Thumb_Secondary'
+  | 'IK_Index_Secondary'
+  | 'IK_Middle_Secondary'
+  | 'IK_Ring_Secondary'
+  | 'IK_Little_Secondary'
   | 'Socket_Muzzle'
   | 'Socket_Eject'
   | 'Socket_LaserEmitter'

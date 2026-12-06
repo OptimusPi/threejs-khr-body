@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { BuiltBodyRig, FingerPoseTag } from '../types/bodySchema';
+import { damp3, dampQ } from 'maath/easing';
+import type { BuiltBodyRig, FingerPoseTag, WeaponIkAnchorId } from '../types/bodySchema';
 import type { BodyFingerPoser } from './fingerPoser';
 import { applyForearmRollConstraint, solveTwoBoneIk } from './ikSolver';
 
@@ -16,7 +17,9 @@ export type EmbodiedArmPose = (
   poleRightWorld: THREE.Vector3,
   poleLeftWorld: THREE.Vector3,
   poseTag: FingerPoseTag,
-  triggerSqueeze: number
+  triggerSqueeze: number,
+  dt?: number,
+  anchors?: Partial<Record<WeaponIkAnchorId, THREE.Object3D>>
 ) => void;
 
 const _supportOffset = new THREE.Vector3();
@@ -38,9 +41,12 @@ const _leftGripOffset = new THREE.Quaternion()
 export function resolveGripQuaternion(
   anchorWorld: THREE.Quaternion,
   side: 'left' | 'right',
-  out: THREE.Quaternion
+  out: THREE.Quaternion,
+  restHandWorld?: THREE.Quaternion
 ): THREE.Quaternion {
-  return out.copy(anchorWorld).multiply(side === 'right' ? _rightGripOffset : _leftGripOffset).normalize();
+  out.copy(anchorWorld).multiply(side === 'right' ? _rightGripOffset : _leftGripOffset);
+  if (restHandWorld) out.multiply(restHandWorld);
+  return out.normalize();
 }
 
 export function resolveSupportPalmPosition(
@@ -66,12 +72,13 @@ function poseArm(
   side: 'left' | 'right',
   poleWorld: THREE.Vector3,
   rollBone: THREE.Bone | undefined,
-  rollAxis: 'X' | 'Y' | 'Z'
+  rollAxis: 'X' | 'Y' | 'Z',
+  restHandWorld?: THREE.Quaternion
 ): number {
   if (!upperArm || !lowerArm || !hand) return 0;
   const reachError = solveTwoBoneIk(upperArm, lowerArm, hand, targetPosition, poleWorld, 1);
   if (hand.parent) {
-    resolveGripQuaternion(targetQuaternion, side, _targetQuaternion);
+    resolveGripQuaternion(targetQuaternion, side, _targetQuaternion, restHandWorld);
     hand.parent.getWorldQuaternion(_parentQuaternion);
     _targetQuaternion.premultiply(_parentQuaternion.invert()).normalize();
     hand.quaternion.copy(_targetQuaternion);
@@ -81,13 +88,22 @@ function poseArm(
   return reachError;
 }
 
-/** Creates a reusable, allocation-free weapon-grip poser for one real character rig. */
+/** Creates a reusable, allocation-free weapon-grip poser with smooth `maath/easing` IK blending. */
 export function createEmbodiedArmPoser(
   rig: BuiltBodyRig,
   fingerPoser: BodyFingerPoser,
   rollBones: EmbodiedRollBones
 ): EmbodiedArmPose {
   const bones = rig.bones;
+  rig.root.updateMatrixWorld(true);
+  const restRightHandWorld = bones.rightHand?.getWorldQuaternion(new THREE.Quaternion());
+  const restLeftHandWorld = bones.leftHand?.getWorldQuaternion(new THREE.Quaternion());
+  const smoothPrimaryPos = new THREE.Vector3();
+  const smoothSupportPos = new THREE.Vector3();
+  const smoothPrimaryQuat = new THREE.Quaternion();
+  const smoothSupportQuat = new THREE.Quaternion();
+  let initialized = false;
+
   return (
     primaryAnchor,
     supportAnchor,
@@ -95,9 +111,14 @@ export function createEmbodiedArmPoser(
     poleRightWorld,
     poleLeftWorld,
     poseTag,
-    triggerSqueeze
+    triggerSqueeze,
+    dt = 0,
+    anchors
   ) => {
-    if (!primaryAnchor) return;
+    if (!primaryAnchor) {
+      initialized = false;
+      return;
+    }
     primaryAnchor.getWorldPosition(_primaryPosition);
     primaryAnchor.getWorldQuaternion(_primaryQuaternion);
 
@@ -109,43 +130,58 @@ export function createEmbodiedArmPoser(
       _supportQuaternion.copy(_primaryQuaternion);
     }
 
+    if (!initialized || dt <= 0) {
+      smoothPrimaryPos.copy(_primaryPosition);
+      smoothSupportPos.copy(_supportPosition);
+      smoothPrimaryQuat.copy(_primaryQuaternion);
+      smoothSupportQuat.copy(_supportQuaternion);
+      initialized = true;
+    } else {
+      damp3(smoothPrimaryPos, _primaryPosition, 0.04, dt);
+      damp3(smoothSupportPos, _supportPosition, 0.04, dt);
+      dampQ(smoothPrimaryQuat, _primaryQuaternion, 0.04, dt);
+      dampQ(smoothSupportQuat, _supportQuaternion, 0.04, dt);
+    }
+
     poseArm(
       bones.rightUpperArm,
       bones.rightLowerArm,
       bones.rightHand,
-      _primaryPosition,
-      _primaryQuaternion,
+      smoothPrimaryPos,
+      smoothPrimaryQuat,
       'right',
       poleRightWorld,
       rollBones.right,
-      rollBones.axis
+      rollBones.axis,
+      restRightHandWorld
     );
     const supportReachError = poseArm(
       bones.leftUpperArm,
       bones.leftLowerArm,
       bones.leftHand,
-      _supportPosition,
-      _supportQuaternion,
+      smoothSupportPos,
+      smoothSupportQuat,
       'left',
       poleLeftWorld,
       rollBones.left,
-      rollBones.axis
+      rollBones.axis,
+      restLeftHandWorld
     );
     if (supportReachError > 0.025) {
-      resolveSupportPalmPosition(_primaryPosition, _primaryQuaternion, twoHanded, _supportPosition);
-      _supportQuaternion.copy(_primaryQuaternion);
+      resolveSupportPalmPosition(smoothPrimaryPos, smoothPrimaryQuat, twoHanded, _supportPosition);
       poseArm(
         bones.leftUpperArm,
         bones.leftLowerArm,
         bones.leftHand,
         _supportPosition,
-        _supportQuaternion,
+        smoothPrimaryQuat,
         'left',
         poleLeftWorld,
         rollBones.left,
-        rollBones.axis
+        rollBones.axis,
+        restLeftHandWorld
       );
     }
-    fingerPoser.apply(poseTag, triggerSqueeze, 1);
+    fingerPoser.apply(poseTag, triggerSqueeze, 1, anchors);
   };
 }

@@ -3,7 +3,15 @@ import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { Center, OrbitControls } from '@react-three/drei';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { AssetGateKind, AssetGateSizeAxis, AssetGateTransform, GateAsset } from '../engine/assetGate';
+import {
+  CHARACTER_MAX_HEIGHT_M,
+  CHARACTER_MIN_HEIGHT_M,
+  isValidCharacterHeightM,
+  type AssetGateKind,
+  type AssetGateSizeAxis,
+  type AssetGateTransform,
+  type GateAsset,
+} from '../engine/assetGate';
 import { SceneLighting } from './SceneLighting';
 
 const KIND_LABELS: Record<AssetGateKind, string> = {
@@ -30,8 +38,15 @@ export function AssetGateModal({
 }) {
   const [rotation, setRotation] = useState(() => new THREE.Euler());
   const [sizeAxis, setSizeAxis] = useState<AssetGateSizeAxis>('y');
-  const [targetDimensionM, setTargetDimensionM] = useState(Number(asset.bounds.heightM.toFixed(2)) || 1);
   const [kind, setKind] = useState<AssetGateKind>(asset.suggestedKind);
+  const [targetDimensionM, setTargetDimensionM] = useState(() => {
+    const rawH = Number(asset.bounds.heightM.toFixed(2)) || 1.7;
+    return asset.suggestedKind === 'character'
+      ? THREE.MathUtils.clamp(rawH, CHARACTER_MIN_HEIGHT_M, CHARACTER_MAX_HEIGHT_M)
+      : rawH;
+  });
+  const characterHeightInvalid =
+    kind === 'character' && sizeAxis === 'y' && !isValidCharacterHeightM(targetDimensionM);
   const preview = useMemo(() => {
     const clone = cloneSkeleton(asset.scene);
     const box = new THREE.Box3().setFromObject(clone);
@@ -100,13 +115,19 @@ export function AssetGateModal({
                 <span className="text-[var(--ink-muted)]">Meters</span>
                 <input
                   type="number"
-                  min={0.01}
+                  min={kind === 'character' && sizeAxis === 'y' ? CHARACTER_MIN_HEIGHT_M : 0.01}
+                  max={kind === 'character' && sizeAxis === 'y' ? CHARACTER_MAX_HEIGHT_M : undefined}
                   step={0.05}
                   value={targetDimensionM}
                   onChange={(e) => setTargetDimensionM(Number(e.target.value))}
                   className="flex-1 min-w-0 px-2 py-1.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-hairline)]"
                 />
               </label>
+              {kind === 'character' && (
+                <div className={`text-[10px] ${characterHeightInvalid ? 'text-rose-400' : 'text-[var(--ink-muted)]'}`}>
+                  Character SI height gate: {CHARACTER_MIN_HEIGHT_M.toFixed(2)} m – {CHARACTER_MAX_HEIGHT_M.toFixed(2)} m
+                </div>
+              )}
               <div className="text-[10px] text-[var(--ink-muted)]">
                 Raw {asset.bounds.widthM.toFixed(2)} × {asset.bounds.heightM.toFixed(2)} × {asset.bounds.lengthM.toFixed(2)} m
               </div>
@@ -131,7 +152,7 @@ export function AssetGateModal({
             <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded text-[var(--ink-muted)] cursor-pointer">Skip</button>
             <button
               type="button"
-              disabled={busy || !(targetDimensionM > 0)}
+              disabled={busy || !(targetDimensionM > 0) || characterHeightInvalid}
               onClick={() => onConfirm({ rotation, targetDimensionM, sizeAxis, kind })}
               className="px-4 py-1.5 rounded bg-[var(--accent-gizmo)] text-black font-semibold disabled:opacity-50 cursor-pointer"
             >

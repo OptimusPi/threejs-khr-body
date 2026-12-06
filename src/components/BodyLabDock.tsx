@@ -14,6 +14,11 @@ import {
 } from '../types/bodySchema';
 import type { MuzzleAttachmentId, OpticAttachmentId } from '@khr3/launchers';
 import { ECCTRL_CLIP_NAMES } from '../engine/locomotionClips';
+import {
+  KOLMO_CHARACTER_PRESETS,
+  loadKolmoCharacterBuffer,
+  type KolmoCharacterPreset,
+} from '../engine/sampleAssets';
 import { useBodyStore } from '../store/useBodyStore';
 import { WearableTaggerPanel } from './WearableTaggerPanel';
 import { KolmogorovPeoplePanel } from './KolmogorovPeoplePanel';
@@ -142,6 +147,24 @@ export const BodyLabDock: React.FC<BodyLabDockProps> = ({
 
   const act = useBodyStore.getState();
 
+  const loadKolmoPreset = async (preset: KolmoCharacterPreset) => {
+    try {
+      const buffer = await loadKolmoCharacterBuffer(preset);
+      act.patchAnthropometrics({ heightM: preset.heightM, scaleMultiplier: 1.0 });
+      act.setUploadedBody({
+        name: preset.fileName,
+        ext: 'glb',
+        buffer,
+        uploadedAt: Date.now(),
+      });
+    } catch (error) {
+      act.setStatusToast({
+        tone: 'error',
+        message: `Failed to load ${preset.label}: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  };
+
   if (!s.inspectorOpen) return null;
 
   const scaleMul = s.anthro.scaleMultiplier ?? 1.0;
@@ -220,6 +243,19 @@ export const BodyLabDock: React.FC<BodyLabDockProps> = ({
                   {activeRig.triangleCount.toLocaleString()} tris
                 </span>
               )}
+            </div>
+
+            <div className="flex flex-wrap gap-1">
+              {KOLMO_CHARACTER_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={pill(activeRig?.label === preset.fileName)}
+                  onClick={() => void loadKolmoPreset(preset)}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
 
             <div className="space-y-1.5 font-mono tabular-nums text-[11px]">

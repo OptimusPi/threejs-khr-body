@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { ComputedBodyMetrics } from '../anthropometrics';
 import { buildCanonicalVrmSkeleton } from '../vrmSkeleton';
-import type { VrmHumanoidBoneName } from '../../types/bodySchema';
+import type { BodySocketId, VrmHumanoidBoneName } from '../../types/bodySchema';
 
 interface BoneSegment {
   index: number;
@@ -61,6 +61,7 @@ export function createRiggedProxy(
     const hand = bones[`${side}Hand`]!;
     const handEnd = hand.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(sign * metrics.handLen, 0, 0));
     addSegment(`${side}Hand`, undefined, sign, handEnd);
+    addSegment(`${side}ThumbMetacarpal`, `${side}ThumbDistal`, sign);
     addSegment(`${side}UpperLeg`, `${side}LowerLeg`, sign);
     addSegment(`${side}LowerLeg`, `${side}Foot`, sign);
     addSegment(`${side}Foot`, `${side}Toes`, sign);
@@ -107,18 +108,41 @@ export function createRiggedProxy(
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
 
   const material = new THREE.MeshStandardMaterial({
-    name: 'Dreamcast++_VertexColor_PBR',
+    name: 'Kolmo_VertexColor_PBR',
     vertexColors: true,
     flatShading: true,
     roughness: 0.72,
     metalness: 0.02,
   });
   const mesh = new THREE.SkinnedMesh(geometry, material);
-  mesh.name = 'KolmogorovDreamcastProxy';
+  mesh.name = 'KolmoProxy';
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   root.add(mesh);
+
+  const attachSocket = (
+    id: BodySocketId,
+    host: THREE.Object3D | undefined,
+    localOffset: [number, number, number],
+  ): void => {
+    const socket = new THREE.Object3D();
+    socket.name = id;
+    socket.position.set(localOffset[0], localOffset[1], localOffset[2]);
+    socket.scale.set(1, 1, 1);
+    socket.userData.socketId = id;
+    (host ?? root).add(socket);
+  };
+
+  const h = metrics.heightM;
+  attachSocket('Socket_Hand_R', bones.rightHand, [-0.025 * h, -0.01 * h, 0.015 * h]);
+  attachSocket('Socket_Hand_L', bones.leftHand, [0.025 * h, -0.01 * h, 0.015 * h]);
+  attachSocket('Socket_Head', bones.head, [0, 0.045 * h, 0.045 * h]);
+  attachSocket('Socket_Back', bones.upperChest ?? bones.chest ?? bones.spine, [0, 0.012 * h, -0.08 * h]);
+  attachSocket('Socket_Grip_R', bones.rightHand, [-metrics.handLen * 0.45, -0.012 * h, 0.012 * h]);
+  attachSocket('Socket_Grip_L', bones.leftHand, [metrics.handLen * 0.45, -0.012 * h, 0.012 * h]);
+  attachSocket('Socket_Holster_Hip', bones.hips, [-(metrics.hipHalfWidth * 1.25), 0.015 * h, 0.02 * h]);
+  attachSocket('Socket_Back_Sling', bones.upperChest ?? bones.chest ?? bones.spine, [0, 0.02 * h, -0.095 * h]);
 
   const skeleton = new THREE.Skeleton(orderedBones);
   root.updateMatrixWorld(true);
