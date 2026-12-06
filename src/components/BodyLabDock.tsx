@@ -156,6 +156,7 @@ export const BodyLabDock: React.FC<BodyLabDockProps> = ({
         ext: 'glb',
         buffer,
         uploadedAt: Date.now(),
+        presetId: preset.id,
       });
     } catch (error) {
       act.setStatusToast({

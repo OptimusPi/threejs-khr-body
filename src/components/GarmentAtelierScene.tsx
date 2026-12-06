@@ -489,20 +489,28 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
       });
       if (tempPreviewGeo.getAttribute('skinIndex') && tempPreviewGeo.getAttribute('skinWeight')) {
         const sm = new THREE.SkinnedMesh(tempPreviewGeo, tempPreviewMat);
-        sm.name = 'ActivePreviewGarment_Ragdoll';
+        sm.name = `Wardrobe_Preview_${garmentFabric}`;
         rig.root.updateMatrixWorld(true);
         sm.bind(rig.skeleton, rig.root.matrixWorld);
         tempPreviewMesh = sm;
       } else {
         tempPreviewMesh = new THREE.Mesh(tempPreviewGeo, tempPreviewMat);
-        tempPreviewMesh.name = 'ActivePreviewGarment_Ragdoll';
+        tempPreviewMesh.name = `Wardrobe_Preview_${garmentFabric}`;
       }
       rig.root.add(tempPreviewMesh);
     }
 
     exportBodyRagdollGlb(rig, wearableAttachments)
       .then(async ({ buffer, validation }) => {
-        if (cancelled || !validation.valid) return;
+        if (cancelled) return;
+        if (!validation.valid) {
+          useBodyStore.getState().setRagdollActive(false);
+          setStatusToast({
+            tone: 'error',
+            message: `Clothes ragdoll validation failed: ${validation.errors[0] ?? 'unknown error'}`,
+          });
+          return;
+        }
         const loaded = await loadKhrGlb(buffer.slice(0));
         if (cancelled) {
           disposeKhrBundle(loaded);
@@ -511,6 +519,14 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
         setLiveRagdollBundle((prev) => {
           if (prev) disposeKhrBundle(prev);
           return loaded;
+        });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        useBodyStore.getState().setRagdollActive(false);
+        setStatusToast({
+          tone: 'error',
+          message: `Clothes ragdoll build failed: ${error instanceof Error ? error.message : String(error)}`,
         });
       })
       .finally(() => {

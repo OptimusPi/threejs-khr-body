@@ -17,13 +17,12 @@ import {
 } from './engine/sampleAssets';
 import {
   buildBodyProjectDocument,
-  deserializeGarmentGeometry,
-  loadBodyProjectFromStorage,
+  loadBodyProjectFromPersistence,
   parseBodyProject,
-  restoreWearablesFromProject,
-  saveBodyProjectToStorage,
+  saveBodyProjectToPersistence,
   serializeBodyProject,
-  type BodyProjectDocumentV1,
+  stageAndApplyBodyProject,
+  type BodyProjectDocumentV2,
 } from './engine/bodyProject';
 import { BodyLabDock } from './components/BodyLabDock';
 import { AssetGateModal } from './components/AssetGateModal';
@@ -72,6 +71,7 @@ export default function App() {
     anthropometrics,
     wireframe,
     uploadedBody,
+    uploadedWeapon,
     equippedGarments,
     wearableAttachments,
     previewClip,
@@ -84,6 +84,7 @@ export default function App() {
       anthropometrics: s.anthropometrics,
       wireframe: s.wireframe,
       uploadedBody: s.uploadedBody,
+      uploadedWeapon: s.uploadedWeapon,
       equippedGarments: s.equippedGarments,
       wearableAttachments: s.wearableAttachments,
       previewClip: s.previewClip,
@@ -159,80 +160,79 @@ export default function App() {
     };
   }, [uploadedBody, scaleMultiplier, totalMassKg, use2DofGimbals, setStatusToast]);
 
-  const applyProjectDocument = async (doc: BodyProjectDocumentV1, notify = true) => {
-    const store = useBodyStore.getState();
-    store.setWorkspace(doc.workspace);
-    store.patchAnthropometrics(doc.anthropometrics);
-    store.setPreviewClip(doc.clip);
-    if (store.wireframe !== doc.wireframe) store.toggleFlag('wireframe');
-    store.setWeaponProp(doc.equippedArmoryId);
-    store.clearEquippedGarments();
-    for (const g of doc.equippedGarments) {
-      store.equipGarmentLayer({
-        id: g.id,
-        name: g.name,
-        layerIndex: g.layerIndex,
-        fabric: g.fabric,
-        colorHex: g.colorHex,
-        geometry: deserializeGarmentGeometry(g.geometry),
-      });
-    }
-    const restoredWearables = await restoreWearablesFromProject(doc.wearableAttachments);
-    if (restoredWearables.length > 0 || doc.wearableAttachments.length === 0) {
-      store.setWearableAttachments(restoredWearables);
-    }
+  const applyProjectDocument = async (doc: BodyProjectDocumentV2, notify = true) => {
+    await stageAndApplyBodyProject(doc, useBodyStore);
     if (notify) {
-      store.setStatusToast({ tone: 'ok', message: 'Loaded .kolmo-body.json project.' });
+      useBodyStore.getState().setStatusToast({ tone: 'ok', message: 'Loaded .kolmo-body.json project.' });
     }
   };
 
-  // Restore saved project from localStorage (or seed starter wearables once on initial boot)
+  // Restore saved project from IndexedDB / localStorage (or seed starter wearables once on initial boot)
   useEffect(() => {
     if (seededStarterRef.current) return;
     seededStarterRef.current = true;
     let cancelled = false;
 
-    const saved = loadBodyProjectFromStorage();
-    if (saved) {
-      void applyProjectDocument(saved, false).finally(() => {
-        if (!cancelled) projectRestoredRef.current = true;
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    projectRestoredRef.current = true;
-    const starters = SAMPLE_WEARABLE_PRESETS.filter((p) => p.defaultStarter);
-    Promise.all(starters.map((p) => loadSampleWearablePreset(p)))
-      .then((loaded) => {
+    void loadBodyProjectFromPersistence()
+      .then(async (saved) => {
+        if (cancelled) return;
+        if (saved) {
+          await applyProjectDocument(saved, false);
+          if (!cancelled) projectRestoredRef.current = true;
+          return;
+        }
+        projectRestoredRef.current = true;
+        const starters = SAMPLE_WEARABLE_PRESETS.filter((p) => p.defaultStarter);
+        const loaded = await Promise.all(starters.map((p) => loadSampleWearablePreset(p)));
         if (cancelled || useBodyStore.getState().wearableAttachments.length > 0) {
           for (const item of loaded) item.dispose();
           return;
         }
         setWearableAttachments(loaded);
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (!cancelled) {
+          projectRestoredRef.current = true;
+          setStatusToast({
+            tone: 'error',
+            message: `Project restore failed: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [setWearableAttachments]);
+  }, [setStatusToast, setWearableAttachments]);
 
-  // Auto-persist workspace, anthropometrics, clip, wireframe, garments, wearables & armory ID
+  // Auto-persist lossless BodyProjectDocumentV2 (bodySource, garments, wearables, settings)
   useEffect(() => {
     if (!projectRestoredRef.current) return;
+    let cancelled = false;
     const doc = buildBodyProjectDocument({
       workspace,
       anthropometrics,
       clip: previewClip,
       wireframe,
+      uploadedBody,
+      uploadedWeapon,
       equippedGarments,
       wearableAttachments,
       equippedArmoryId: weaponProp,
-      includeBinaryPayloads: false,
+      includeBinaryPayloads: true,
     });
-    saveBodyProjectToStorage(doc);
-  }, [workspace, anthropometrics, previewClip, wireframe, equippedGarments, wearableAttachments, weaponProp]);
+    void saveBodyProjectToPersistence(doc).then((res) => {
+      if (!cancelled && !res.ok) {
+        setStatusToast({
+          tone: 'error',
+          message: `Project auto-save failed: ${res.reason}`,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace, anthropometrics, previewClip, wireframe, uploadedBody, uploadedWeapon, equippedGarments, wearableAttachments, weaponProp, setStatusToast]);
 
   useEffect(() => {
     return () => {
@@ -449,6 +449,7 @@ export default function App() {
         ext: 'glb',
         buffer,
         uploadedAt: Date.now(),
+        presetId: preset.id,
       });
     } catch (error) {
       setStatusToast({
@@ -489,6 +490,8 @@ export default function App() {
       anthropometrics,
       clip: previewClip,
       wireframe,
+      uploadedBody,
+      uploadedWeapon,
       equippedGarments,
       wearableAttachments,
       equippedArmoryId: weaponProp,

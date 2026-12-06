@@ -235,6 +235,10 @@ export function partitionSkinnedMeshToRagdoll(
   const { boneIdxToSeg, boneObjToSeg } = buildBoneMappings(bones, skinnedMesh?.skeleton ?? null);
   const posBuckets = new Map<RagdollSegmentId, number[]>();
   const colBuckets = new Map<RagdollSegmentId, number[]>();
+  const wardrobeBuckets = new Map<
+    string,
+    { baseName: string; segId: RagdollSegmentId; pos: number[]; col: number[] }
+  >();
   for (const seg of ragdollSpecs) {
     posBuckets.set(seg.id, []);
     colBuckets.set(seg.id, []);
@@ -247,6 +251,10 @@ export function partitionSkinnedMeshToRagdoll(
   sourceRoot.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh || !mesh.geometry || mesh.visible === false) return;
+    const isWardrobeMesh = mesh.name.startsWith('Wardrobe_') || mesh.parent?.name === 'EquippedWardrobe';
+    const wardrobeBaseName = isWardrobeMesh
+      ? (mesh.name.startsWith('Wardrobe_') ? mesh.name : `Wardrobe_${mesh.name}`).replace(/[^a-zA-Z0-9_-]/g, '_')
+      : null;
     const pos = mesh.geometry.getAttribute('position');
     if (!pos || pos.count < 3) return;
     const idxAttr = mesh.geometry.index;
@@ -316,12 +324,27 @@ export function partitionSkinnedMeshToRagdoll(
       const c1 = sampleLinearVertexColor(activeMat, activeImg, colAttr, uvAttr, i1);
       const c2 = sampleLinearVertexColor(activeMat, activeImg, colAttr, uvAttr, i2);
 
-      posBuckets.get(segId)!.push(vA.x, vA.y, vA.z, vB.x, vB.y, vB.z, vC.x, vC.y, vC.z);
-      colBuckets.get(segId)!.push(
-        c0[0], c0[1], c0[2],
-        c1[0], c1[1], c1[2],
-        c2[0], c2[1], c2[2]
-      );
+      if (wardrobeBaseName) {
+        const wKey = `${wardrobeBaseName}::${segId}`;
+        let bucket = wardrobeBuckets.get(wKey);
+        if (!bucket) {
+          bucket = { baseName: wardrobeBaseName, segId, pos: [], col: [] };
+          wardrobeBuckets.set(wKey, bucket);
+        }
+        bucket.pos.push(vA.x, vA.y, vA.z, vB.x, vB.y, vB.z, vC.x, vC.y, vC.z);
+        bucket.col.push(
+          c0[0], c0[1], c0[2],
+          c1[0], c1[1], c1[2],
+          c2[0], c2[1], c2[2]
+        );
+      } else {
+        posBuckets.get(segId)!.push(vA.x, vA.y, vA.z, vB.x, vB.y, vB.z, vC.x, vC.y, vC.z);
+        colBuckets.get(segId)!.push(
+          c0[0], c0[1], c0[2],
+          c1[0], c1[1], c1[2],
+          c2[0], c2[1], c2[2]
+        );
+      }
     }
   });
 
@@ -371,6 +394,23 @@ export function partitionSkinnedMeshToRagdoll(
     segMesh.castShadow = true;
     segMesh.receiveShadow = true;
     grp.add(segMesh);
+  }
+
+  for (const bucket of wardrobeBuckets.values()) {
+    if (bucket.pos.length < 9) continue;
+    const grp = ragdollNodes.get(bucket.segId);
+    if (!grp) continue;
+    inv.copy(grp.matrixWorld).invert();
+    const wGeo = new THREE.BufferGeometry();
+    wGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bucket.pos), 3));
+    wGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(bucket.col), 3));
+    wGeo.applyMatrix4(inv);
+    wGeo.computeVertexNormals();
+    const wMesh = new THREE.Mesh(wGeo, sharedMat);
+    wMesh.name = `${bucket.baseName}_${bucket.segId}`;
+    wMesh.castShadow = true;
+    wMesh.receiveShadow = true;
+    grp.add(wMesh);
   }
 
   // Mirror BODY_SOCKET_IDS onto ragdoll segments

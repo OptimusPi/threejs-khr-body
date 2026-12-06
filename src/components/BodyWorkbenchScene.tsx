@@ -101,18 +101,35 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
       return;
     }
 
-    exportBodyRagdollGlb(rig, wearableAttachments).then(async ({ buffer, validation }) => {
-      if (cancelled || !validation.valid) return;
-      const loaded = await loadKhrGlb(buffer.slice(0));
-      if (cancelled) {
-        disposeKhrBundle(loaded);
-        return;
-      }
-      setLiveRagdollBundle((prev) => {
-        if (prev) disposeKhrBundle(prev);
-        return loaded;
+    exportBodyRagdollGlb(rig, wearableAttachments)
+      .then(async ({ buffer, validation }) => {
+        if (cancelled) return;
+        if (!validation.valid) {
+          useBodyStore.getState().setRagdollActive(false);
+          useBodyStore.getState().setStatusToast({
+            tone: 'error',
+            message: `Ragdoll validation failed: ${validation.errors[0] ?? 'unknown error'}`,
+          });
+          return;
+        }
+        const loaded = await loadKhrGlb(buffer.slice(0));
+        if (cancelled) {
+          disposeKhrBundle(loaded);
+          return;
+        }
+        setLiveRagdollBundle((prev) => {
+          if (prev) disposeKhrBundle(prev);
+          return loaded;
+        });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        useBodyStore.getState().setRagdollActive(false);
+        useBodyStore.getState().setStatusToast({
+          tone: 'error',
+          message: `Ragdoll build failed: ${error instanceof Error ? error.message : String(error)}`,
+        });
       });
-    });
 
     return () => {
       cancelled = true;

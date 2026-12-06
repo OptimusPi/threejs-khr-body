@@ -27,6 +27,7 @@ export interface UploadedBodyAsset {
   ext: 'vrm' | 'glb';
   buffer: ArrayBuffer;
   uploadedAt: number;
+  presetId?: 'kolmo-female' | 'kolmo-male';
 }
 
 export interface UploadedWeaponAsset {
@@ -42,6 +43,32 @@ export interface EquippedGarmentEntry {
   fabric: GarmentFabricId;
   colorHex: string;
   geometry: THREE.BufferGeometry;
+}
+
+export interface RestoredBodyProjectCommit {
+  workspace: BodyWorkspaceMode;
+  anthropometrics: AnthropometricSpec;
+  previewClip: string;
+  wireframe: boolean;
+  weaponProp: TestWeaponPropId;
+  equippedGarments: EquippedGarmentEntry[];
+  wearableAttachments: ParsedWearableAsset[];
+  uploadedBody?: UploadedBodyAsset | null;
+  uploadedWeapon?: UploadedWeaponAsset | null;
+}
+
+function fingerPoseForWeaponProp(weaponProp: TestWeaponPropId): FingerPoseTag {
+  return weaponProp === 'pistol' || weaponProp === 'revolver'
+    ? 'pistol_grip'
+    : weaponProp === 'shotgun'
+      ? 'forend_pump'
+      : weaponProp === 'bolt-rifle'
+        ? 'forend_angled'
+        : weaponProp === 'rotary-gl' || weaponProp === 'rpg'
+          ? 'launcher_grip'
+          : weaponProp === 'smg'
+            ? 'forend_vertical'
+            : 'relaxed';
 }
 
 export type GarmentDockAction =
@@ -207,6 +234,7 @@ export interface BodyStoreState {
   setSelectedWearableId: (id: string | null) => void;
   setUploadedBody: (asset: UploadedBodyAsset | null) => void;
   setUploadedWeapon: (asset: UploadedWeaponAsset | null) => void;
+  commitRestoredProject: (commit: RestoredBodyProjectCommit) => void;
   setLastExportReport: (report: ExportValidationReport | null) => void;
   setStatusToast: (toast: BodyStoreState['statusToast']) => void;
 }
@@ -334,18 +362,7 @@ export const useBodyStore = create<BodyStoreState>((set) => ({
   setWeaponProp: (weaponProp) =>
     set({
       weaponProp,
-      fingerPoseTag:
-        weaponProp === 'pistol' || weaponProp === 'revolver'
-          ? 'pistol_grip'
-          : weaponProp === 'shotgun'
-            ? 'forend_pump'
-            : weaponProp === 'bolt-rifle'
-              ? 'forend_angled'
-              : weaponProp === 'rotary-gl' || weaponProp === 'rpg'
-                ? 'launcher_grip'
-                : weaponProp === 'smg'
-                  ? 'forend_vertical'
-                  : 'relaxed',
+      fingerPoseTag: fingerPoseForWeaponProp(weaponProp),
     }),
   setFingerPoseTag: (fingerPoseTag) => set({ fingerPoseTag }),
   setTriggerSqueeze: (triggerSqueeze) => set({ triggerSqueeze }),
@@ -433,6 +450,38 @@ export const useBodyStore = create<BodyStoreState>((set) => ({
   setSelectedWearableId: (selectedWearableId) => set({ selectedWearableId }),
   setUploadedBody: (uploadedBody) => set({ uploadedBody, ragdollActive: false }),
   setUploadedWeapon: (uploadedWeapon) => set({ uploadedWeapon, weaponProp: uploadedWeapon ? 'custom-glb' : 'none' }),
+  commitRestoredProject: (commit) =>
+    set((s) => {
+      const dedupedByLayer = new Map<GarmentLayerIndex, EquippedGarmentEntry>();
+      for (const entry of commit.equippedGarments) {
+        const prev = dedupedByLayer.get(entry.layerIndex);
+        if (prev && prev !== entry) prev.geometry.dispose();
+        dedupedByLayer.set(entry.layerIndex, entry);
+      }
+      const nextGarments = [...dedupedByLayer.values()].sort((a, b) => a.layerIndex - b.layerIndex);
+      const nextGeoSet = new Set(nextGarments.map((g) => g.geometry));
+      for (const prev of s.equippedGarments) {
+        if (!nextGeoSet.has(prev.geometry)) prev.geometry.dispose();
+      }
+      const nextWearableSet = new Set(commit.wearableAttachments);
+      for (const prev of s.wearableAttachments) {
+        if (!nextWearableSet.has(prev)) prev.dispose();
+      }
+      return {
+        workspace: commit.workspace,
+        anthropometrics: { ...s.anthropometrics, ...commit.anthropometrics },
+        previewClip: commit.previewClip,
+        ragdollActive: false,
+        wireframe: commit.wireframe,
+        weaponProp: commit.weaponProp,
+        fingerPoseTag: fingerPoseForWeaponProp(commit.weaponProp),
+        equippedGarments: nextGarments,
+        wearableAttachments: commit.wearableAttachments,
+        selectedWearableId: commit.wearableAttachments[0]?.id ?? null,
+        ...(commit.uploadedBody !== undefined ? { uploadedBody: commit.uploadedBody } : {}),
+        ...(commit.uploadedWeapon !== undefined ? { uploadedWeapon: commit.uploadedWeapon } : {}),
+      };
+    }),
   setLastExportReport: (lastExportReport) => set({ lastExportReport }),
   setStatusToast: (statusToast) => set({ statusToast }),
 }));

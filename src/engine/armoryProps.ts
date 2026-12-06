@@ -29,17 +29,36 @@ const ALL_ANCHOR_IDS: readonly WeaponIkAnchorId[] = [
   'IK_Index_Primary',
   'IK_Middle_Primary',
   'IK_Ring_Primary',
+  'IK_Pinky_Primary',
   'IK_Little_Primary',
   'IK_Thumb_Secondary',
   'IK_Index_Secondary',
   'IK_Middle_Secondary',
   'IK_Ring_Secondary',
+  'IK_Pinky_Secondary',
   'IK_Little_Secondary',
   'Socket_Muzzle',
   'Socket_Eject',
   'Socket_LaserEmitter',
   'Socket_AdsEye',
 ];
+
+const SOCKET_ID_TO_ANCHOR: Record<string, WeaponIkAnchorId> = {
+  grip_primary: 'IK_Palm_Primary',
+  grip_secondary: 'IK_Palm_Secondary',
+  finger_thumb_primary: 'IK_Thumb_Primary',
+  finger_index_primary: 'IK_Index_Primary',
+  finger_middle_primary: 'IK_Middle_Primary',
+  finger_ring_primary: 'IK_Ring_Primary',
+  finger_pinky_primary: 'IK_Pinky_Primary',
+  finger_little_primary: 'IK_Pinky_Primary',
+  finger_thumb_secondary: 'IK_Thumb_Secondary',
+  finger_index_secondary: 'IK_Index_Secondary',
+  finger_middle_secondary: 'IK_Middle_Secondary',
+  finger_ring_secondary: 'IK_Ring_Secondary',
+  finger_pinky_secondary: 'IK_Pinky_Secondary',
+  finger_little_secondary: 'IK_Pinky_Secondary',
+};
 
 export function collectArmoryAnchors(root: THREE.Object3D): Partial<Record<WeaponIkAnchorId, THREE.Object3D>> {
   const anchors: Partial<Record<WeaponIkAnchorId, THREE.Object3D>> = {};
@@ -49,13 +68,26 @@ export function collectArmoryAnchors(root: THREE.Object3D): Partial<Record<Weapo
         anchors[aid] = obj;
       }
     }
-    if (obj.userData?.socketId === 'grip_primary' && !anchors.IK_Palm_Primary) {
-      anchors.IK_Palm_Primary = obj;
-    }
-    if (obj.userData?.socketId === 'grip_secondary' && !anchors.IK_Palm_Secondary) {
-      anchors.IK_Palm_Secondary = obj;
+    const sid = obj.userData?.socketId;
+    if (typeof sid === 'string') {
+      const mapped = SOCKET_ID_TO_ANCHOR[sid];
+      if (mapped && !anchors[mapped]) {
+        anchors[mapped] = obj;
+      }
     }
   });
+  if (!anchors.IK_Pinky_Primary && anchors.IK_Little_Primary) {
+    anchors.IK_Pinky_Primary = anchors.IK_Little_Primary;
+  }
+  if (!anchors.IK_Little_Primary && anchors.IK_Pinky_Primary) {
+    anchors.IK_Little_Primary = anchors.IK_Pinky_Primary;
+  }
+  if (!anchors.IK_Pinky_Secondary && anchors.IK_Little_Secondary) {
+    anchors.IK_Pinky_Secondary = anchors.IK_Little_Secondary;
+  }
+  if (!anchors.IK_Little_Secondary && anchors.IK_Pinky_Secondary) {
+    anchors.IK_Little_Secondary = anchors.IK_Pinky_Secondary;
+  }
   if (!anchors.IK_Palm_Primary && anchors.Socket_Grip_R) {
     anchors.IK_Palm_Primary = anchors.Socket_Grip_R;
   }

@@ -142,16 +142,29 @@ const FINGER_CONTACT_KEY: Record<'left' | 'right', Record<FingerName, WeaponIkAn
     Index: 'IK_Index_Primary',
     Middle: 'IK_Middle_Primary',
     Ring: 'IK_Ring_Primary',
-    Pinky: 'IK_Little_Primary',
+    Pinky: 'IK_Pinky_Primary',
   },
   left: {
     Thumb: 'IK_Thumb_Secondary',
     Index: 'IK_Index_Secondary',
     Middle: 'IK_Middle_Secondary',
     Ring: 'IK_Ring_Secondary',
-    Pinky: 'IK_Little_Secondary',
+    Pinky: 'IK_Pinky_Secondary',
   },
 };
+
+function resolveFingerContactAnchor(
+  anchors: Partial<Record<WeaponIkAnchorId, THREE.Object3D>>,
+  side: 'left' | 'right',
+  finger: FingerName
+): THREE.Object3D | undefined {
+  const primary = anchors[FINGER_CONTACT_KEY[side][finger]];
+  if (primary) return primary;
+  if (finger === 'Pinky') {
+    return anchors[side === 'right' ? 'IK_Little_Primary' : 'IK_Little_Secondary'];
+  }
+  return undefined;
+}
 
 export interface BodyFingerPoser {
   apply: (
@@ -260,7 +273,7 @@ export function createBodyFingerPoser(
       const handBone = side === 'right' ? bones.rightHand : bones.leftHand;
       let hasContact = false;
       for (const finger of Object.keys(FINGER_CONTACT_KEY[side]) as FingerName[]) {
-        if (anchors[FINGER_CONTACT_KEY[side][finger]]) {
+        if (resolveFingerContactAnchor(anchors, side, finger)) {
           hasContact = true;
           break;
         }
@@ -269,7 +282,7 @@ export function createBodyFingerPoser(
       handBone.updateMatrixWorld(true);
 
       for (const finger of Object.keys(FINGER_CONTACT_KEY[side]) as FingerName[]) {
-        const contactObj = anchors[FINGER_CONTACT_KEY[side][finger]];
+        const contactObj = resolveFingerContactAnchor(anchors, side, finger);
         const chain = byDigit[side].get(finger);
         if (!contactObj || !chain || chain.length === 0) continue;
 
