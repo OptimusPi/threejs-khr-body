@@ -736,6 +736,13 @@ describe('Kolmo Body Workbench multi-subsystem regression suite', () => {
       THREE.BufferGeometry.prototype.dispose = origDispose;
     }
 
+    // Restoring a procedural-mannequin project (bodySource === null, uploadedWeapon === null) over an active
+    // custom body + weapon must clear BOTH uploadedBody and uploadedWeapon back to null.
+    await stageAndApplyBodyProject(migrated, useBodyStore);
+    assert.equal(useBodyStore.getState().uploadedBody, null);
+    assert.equal(useBodyStore.getState().uploadedWeapon, null);
+    assert.equal(useBodyStore.getState().weaponProp, 'smg');
+
     const restoredGeo = deserializeGarmentGeometry(parsed.equippedGarments[0].geometry);
     assert.equal(restoredGeo.getAttribute('position').count, geo.getAttribute('position').count);
     assert.ok(loadBodyProjectFromStorage(mockStorage));

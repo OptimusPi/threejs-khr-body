@@ -697,7 +697,7 @@ export async function stageAndApplyBodyProject(
 ): Promise<void> {
   const stagedGarments: EquippedGarmentEntry[] = [];
   let stagedWearables: ParsedWearableAsset[] = [];
-  let stagedUploadedBody: UploadedBodyAsset | null | undefined;
+  let stagedUploadedBody: UploadedBodyAsset | null = null;
   let stagedUploadedWeapon: UploadedWeaponAsset | null = null;
 
   try {
@@ -739,7 +739,7 @@ export async function stageAndApplyBodyProject(
         uploadedAt: Date.now(),
       };
     } else if (doc.bodySource === null) {
-      stagedUploadedBody = undefined;
+      stagedUploadedBody = null;
     }
 
     // 1b. Stage uploadedWeapon if present
@@ -823,9 +823,7 @@ export async function stageAndApplyBodyProject(
       act.equipGarmentLayer(g);
     }
     act.setWearableAttachments(stagedWearables);
-    if (stagedUploadedBody !== undefined) {
-      act.setUploadedBody(stagedUploadedBody);
-    }
+    act.setUploadedBody(stagedUploadedBody);
     if (act.setUploadedWeapon) {
       act.setUploadedWeapon(stagedUploadedWeapon);
     }

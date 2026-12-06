@@ -201,14 +201,22 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
     if (weaponPropId === 'none' || !holder) return;
 
     if (weaponPropId === 'custom-glb' && uploadedWeapon) {
-      loadCustomArmoryGlbProp(uploadedWeapon.name, uploadedWeapon.buffer).then((prop) => {
-        if (cancelled) {
-          prop.dispose();
-          return;
-        }
-        weaponPropRef.current = prop;
-        holder.add(prop.root);
-      });
+      loadCustomArmoryGlbProp(uploadedWeapon.name, uploadedWeapon.buffer)
+        .then((prop) => {
+          if (cancelled) {
+            prop.dispose();
+            return;
+          }
+          weaponPropRef.current = prop;
+          holder.add(prop.root);
+        })
+        .catch((error) => {
+          if (cancelled) return;
+          useBodyStore.getState().setStatusToast({
+            tone: 'error',
+            message: `Custom weapon load failed: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        });
     } else if (weaponPropId !== 'custom-glb') {
       const prop = buildProceduralArmoryProp(weaponPropId);
       weaponPropRef.current = prop;
