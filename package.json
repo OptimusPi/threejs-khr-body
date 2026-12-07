@@ -16,7 +16,7 @@
     "@khr3/body": "^0.2.1",
     "@khr3/core": "^0.2.24",
     "@khr3/launchers": "^0.3.0",
-    "@pinkaphant/ecctrl": "2.0.4-beta.13",
+    "@pinkaphant/ecctrl": "2.0.4-beta.14",
     "@pixiv/three-vrm": "^3.3.0",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.6.1",
@@ -31,7 +31,7 @@
   },
   "overrides": {
     "@dimforge/rapier3d-compat": "0.19.2",
-    "@pinkaphant/ecctrl": "2.0.4-beta.13",
+    "@pinkaphant/ecctrl": "2.0.4-beta.14",
     "three": "0.184.0"
   },
   "devDependencies": {
