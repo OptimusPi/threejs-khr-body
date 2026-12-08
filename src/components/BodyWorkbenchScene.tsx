@@ -22,6 +22,7 @@ import { exportBodyRagdollGlb } from '../engine/bodyExporter';
 import { WearableFxEmitters } from './WearableFxEmitters';
 import { SceneLighting } from './SceneLighting';
 import { SceneAssets } from './SceneAssets';
+import { createPiercingAt, hitToRigRoot, raycastBodySurface } from '../engine/nipplePiercing';
 
 const _windVec = new THREE.Vector3();
 const _shakeVec = new THREE.Vector3();
@@ -46,7 +47,7 @@ const SOCKET_COLORS: Record<string, string> = {
 };
 
 const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
-  const { camera } = useThree();
+  const { camera, gl } = useThree();
   const stageRef = useRef<THREE.Group | null>(null);
   const weaponHolderRef = useRef<THREE.Group | null>(null);
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
@@ -89,6 +90,22 @@ const WorkbenchWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
       restLeftHandWorld: rig.bones.leftHand?.getWorldQuaternion(new THREE.Quaternion()),
     };
   }, [rig]);
+
+  useEffect(() => {
+    const dom = gl.domElement;
+    const onClick = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      const { pierceKind, pierceSides, addWearableAttachment } = useBodyStore.getState();
+      if (!pierceKind) return;
+      const hit = raycastBodySurface(rig, camera, dom, event);
+      const faceNormal = hit?.face?.normal;
+      if (!hit || !faceNormal) return;
+      const { point, normal } = hitToRigRoot(rig, hit.point, faceNormal);
+      addWearableAttachment(createPiercingAt(rig, pierceKind, pierceSides, point, normal));
+    };
+    dom.addEventListener('click', onClick);
+    return () => dom.removeEventListener('click', onClick);
+  }, [camera, gl, rig]);
 
   // Build live @khr3/core ragdoll bundle whenever ragdoll test mode activates in the workbench
   useEffect(() => {

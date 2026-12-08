@@ -384,7 +384,7 @@ export const BodyLabDock: React.FC<BodyLabDockProps> = ({
 
         {/* Front-and-center External .GLB Wearable & KHR Tagger */}
         {(s.workspace === 'rig' || s.workspace === 'garment') && (
-          <WearableTaggerPanel onOpenWearablePicker={onOpenWearablePicker} />
+          <WearableTaggerPanel onOpenWearablePicker={onOpenWearablePicker} activeRig={activeRig} />
         )}
 
         {/* Secondary Pattern Sculptor in Clothes Workspace */}

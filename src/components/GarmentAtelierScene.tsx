@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Canvas, ThreeEvent, useFrame } from '@react-three/fiber';
+import { Canvas, ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { Bounds, Bvh, Grid, OrbitControls, useBounds } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { BuiltBodyRig, GarmentMetadata, GarmentPresetActionId } from '../types/bodySchema';
@@ -34,6 +34,7 @@ import {
   transferSkinWeightsFromBody,
 } from '../engine/garment/garmentTransfer';
 import { exportGarmentGlb } from '../engine/garment/garmentExporter';
+import { createPiercingAt, hitToRigRoot, raycastBodySurface } from '../engine/nipplePiercing';
 
 const PRESET_ACTION_SET = new Set<string>([
   'preset-top',
@@ -56,6 +57,8 @@ const FitRigBounds: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
 };
 
 const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
+  const camera = useThree((s) => s.camera);
+  const gl = useThree((s) => s.gl);
   const [garmentGeo, setGarmentGeo] = useState<THREE.BufferGeometry | null>(null);
   const [lodGeo, setLodGeo] = useState<THREE.BufferGeometry | null>(null);
   const [showLodPreview, setShowLodPreview] = useState(false);
@@ -99,6 +102,22 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
     action.reset().play();
     activeActionRef.current = action;
   }, [previewClip, rig]);
+
+  useEffect(() => {
+    const dom = gl.domElement;
+    const onClick = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      const { pierceKind, pierceSides, addWearableAttachment } = useBodyStore.getState();
+      if (!pierceKind) return;
+      const hit = raycastBodySurface(rig, camera, dom, event);
+      const faceNormal = hit?.face?.normal;
+      if (!hit || !faceNormal) return;
+      const { point, normal } = hitToRigRoot(rig, hit.point, faceNormal);
+      addWearableAttachment(createPiercingAt(rig, pierceKind, pierceSides, point, normal));
+    };
+    dom.addEventListener('click', onClick);
+    return () => dom.removeEventListener('click', onClick);
+  }, [camera, gl, rig]);
 
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.05);
@@ -441,6 +460,7 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
   ]);
 
   const handlePointerPaint = (e: ThreeEvent<PointerEvent>) => {
+    if (useBodyStore.getState().pierceKind) return;
     if (garmentTool === 'polygon' || e.object !== rig.skinnedMesh) return;
     e.stopPropagation();
     const changed = applySprayBrushToMask(
@@ -456,6 +476,7 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
   };
 
   const handlePolygonClick = (e: ThreeEvent<MouseEvent>) => {
+    if (useBodyStore.getState().pierceKind) return;
     if (e.object !== rig.skinnedMesh || e.button !== 0 || garmentTool !== 'polygon') return;
     e.stopPropagation();
     const pt = e.point.clone().addScaledVector(e.face?.normal ?? new THREE.Vector3(0, 0, 1), 0.01);
@@ -582,6 +603,7 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
           <Bvh firstHitOnly>
             <group
               onPointerDown={(e: ThreeEvent<PointerEvent>) => {
+                if (useBodyStore.getState().pierceKind) return;
                 if (e.object !== rig.skinnedMesh || e.button !== 0 || (garmentTool !== 'spray' && garmentTool !== 'erase')) return;
                 isPaintingRef.current = true;
                 setPainting(true);
@@ -590,6 +612,7 @@ const AtelierWorld: React.FC<{ rig: BuiltBodyRig }> = ({ rig }) => {
                 handlePointerPaint(e);
               }}
               onPointerMove={(e: ThreeEvent<PointerEvent>) => {
+                if (useBodyStore.getState().pierceKind) return;
                 if (isPaintingRef.current) handlePointerPaint(e);
               }}
               onPointerUp={() => {

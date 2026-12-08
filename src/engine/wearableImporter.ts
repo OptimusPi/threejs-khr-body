@@ -18,6 +18,7 @@ import {
 import { transferSkinWeightsFromBody } from './garment/garmentTransfer';
 import { disposeObjectTree } from './materials';
 import { runLayeredShrinkwrap } from './garment/shrinkwrapSolver';
+import { pushGarmentOffJewelryBvh } from './nipplePiercing';
 
 export const DEFAULT_WEARABLE_TAG: WearableAttachmentTag = {
   bindingMode: 'weight-transfer',
@@ -137,7 +138,8 @@ export function applyKhrMetadata(target: THREE.Object3D, name: string, tag: Wear
 export function mountWearableOnRig(
   asset: ParsedWearableAsset,
   rig: BuiltBodyRig,
-  wireframe = false
+  wireframe = false,
+  jewelryCollider: THREE.BufferGeometry | null = null
 ): { mountedObject: THREE.Object3D; parentObject: THREE.Object3D; dispose: () => void } {
   const { tag } = asset;
   const disposables: Array<{ dispose: () => void }> = [];
@@ -254,6 +256,7 @@ export function mountWearableOnRig(
         clearanceMm: Math.max(1, tag.clearanceMm),
         iterations: 14,
       });
+      if (jewelryCollider) pushGarmentOffJewelryBvh(geo, jewelryCollider);
     }
 
     transferSkinWeightsFromBody(geo, rig.skinnedMesh, armFilter);

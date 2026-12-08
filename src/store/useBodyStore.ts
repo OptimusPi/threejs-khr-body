@@ -21,6 +21,7 @@ import {
   WearableAttachmentTag,
 } from '../types/bodySchema';
 import type { ParsedWearableAsset } from '../engine/wearableImporter';
+import { JEWELRY_SIDES_DEFAULT, type JewelryKind } from '../engine/nipplePiercing';
 
 export interface UploadedBodyAsset {
   name: string;
@@ -151,6 +152,9 @@ export interface BodyStoreState {
   garmentGravityDrape: boolean;
   garmentActionNonce: number;
   garmentPendingAction: GarmentDockAction | null;
+
+  pierceKind: JewelryKind | null;
+  pierceSides: number;
   garmentStatsText: string;
   equippedGarments: EquippedGarmentEntry[];
   wearableAttachments: ParsedWearableAsset[];
@@ -225,6 +229,8 @@ export interface BodyStoreState {
   triggerGarmentAction: (action: GarmentDockAction) => void;
   equipGarmentLayer: (entry: EquippedGarmentEntry) => void;
   clearEquippedGarments: () => void;
+  setPierceKind: (kind: JewelryKind | null) => void;
+  setPierceSides: (sides: number) => void;
   addWearableAttachment: (asset: ParsedWearableAsset) => void;
   addSceneAsset: (scene: THREE.Group) => void;
   setWearableAttachments: (assets: ParsedWearableAsset[]) => void;
@@ -317,6 +323,8 @@ export const useBodyStore = create<BodyStoreState>((set) => ({
   garmentGravityDrape: false,
   garmentActionNonce: 0,
   garmentPendingAction: null,
+  pierceKind: null,
+  pierceSides: JEWELRY_SIDES_DEFAULT,
   garmentStatsText: 'Import a wearable .GLB or paint/fit a layered pattern onto the character.',
   equippedGarments: [],
   wearableAttachments: [],
@@ -402,6 +410,8 @@ export const useBodyStore = create<BodyStoreState>((set) => ({
       for (const g of s.equippedGarments) g.geometry.dispose();
       return { equippedGarments: [] };
     }),
+  setPierceKind: (pierceKind) => set({ pierceKind }),
+  setPierceSides: (pierceSides) => set({ pierceSides }),
   addWearableAttachment: (asset) =>
     set((s) => ({
       wearableAttachments: [...s.wearableAttachments, asset],

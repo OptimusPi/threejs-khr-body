@@ -7,6 +7,7 @@ import { useBodyStore } from './store/useBodyStore';
 import { importBodyAsset } from './engine/bodyImporter';
 import { retargetBvhToBody } from './engine/bvhImporter';
 import { mountWearableOnRig, parseWardrobeManifest, parseWearableGlb } from './engine/wearableImporter';
+import { buildJewelryCollider } from './engine/nipplePiercing';
 import { exportBodyRagdollGlb, exportBodyVrmGlb, triggerBinaryDownload } from './engine/bodyExporter';
 import {
   KOLMO_CHARACTER_PRESETS,
@@ -293,8 +294,12 @@ export default function App() {
   // Mount external .glb wearables preserving original PBR textures
   useEffect(() => {
     if (!activeRig) return;
-    const mounted = wearableAttachments.map((asset) => mountWearableOnRig(asset, activeRig, wireframe));
+    const jewelryCollider = buildJewelryCollider(wearableAttachments);
+    const mounted = wearableAttachments.map((asset) =>
+      mountWearableOnRig(asset, activeRig, wireframe, jewelryCollider)
+    );
     return () => {
+      jewelryCollider?.dispose();
       for (const m of mounted) m.dispose();
     };
   }, [activeRig, wearableAttachments, wireframe]);

@@ -11,6 +11,13 @@ import { useBodyStore } from '../store/useBodyStore';
 import { triggerBinaryDownload } from '../engine/bodyExporter';
 import { exportTaggedWearableGlb, serializeWardrobeManifest } from '../engine/wearableImporter';
 import { loadSampleWearablePreset, SAMPLE_WEARABLE_PRESETS } from '../engine/sampleAssets';
+import {
+  clampJewelrySides,
+  JEWELRY_SIDES_MAX,
+  JEWELRY_SIDES_MIN,
+  JewelryKind,
+} from '../engine/nipplePiercing';
+import { BuiltBodyRig } from '../types/bodySchema';
 
 const BINDING_MODES: Array<[WearableBindingMode, string]> = [
   ['weight-transfer', 'Weight Transfer (Volume)'],
@@ -57,19 +64,23 @@ const KHR_FX_KINDS: Array<[KhrFxTagKind, string]> = [
 const selectCls =
   'w-full bg-[var(--surface-control)] border border-[var(--border-hairline)] rounded px-1.5 py-1 text-[11px] text-[var(--ink-primary)] hover:border-[var(--ink-muted)] focus-visible:outline-1 focus-visible:outline-[var(--accent-signal)] cursor-pointer';
 
-export const WearableTaggerPanel: React.FC<{ onOpenWearablePicker?: () => void }> = ({
-  onOpenWearablePicker,
-}) => {
+export const WearableTaggerPanel: React.FC<{
+  onOpenWearablePicker?: () => void;
+  activeRig?: BuiltBodyRig | null;
+}> = ({ onOpenWearablePicker, activeRig = null }) => {
   const [exportingGlb, setExportingGlb] = useState(false);
   const [loadingPresetId, setLoadingPresetId] = useState<string | null>(null);
-
-  const { wearables, selectedId } = useBodyStore(
+  const { wearables, selectedId, pierceKind, pierceSides } = useBodyStore(
     useShallow((s) => ({
       wearables: s.wearableAttachments,
       selectedId: s.selectedWearableId,
+      pierceKind: s.pierceKind,
+      pierceSides: s.pierceSides,
     }))
   );
   const {
+    setPierceKind,
+    setPierceSides,
     addWearableAttachment,
     updateWearableTag,
     removeWearableAttachment,
@@ -156,6 +167,57 @@ export const WearableTaggerPanel: React.FC<{ onOpenWearablePicker?: () => void }
               <Trash2 className="w-3 h-3" />
             </button>
           )}
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        <label className="flex items-center justify-between text-[10px] font-mono text-[var(--ink-muted)]">
+          <span>Jewelry N-gon</span>
+          <span>
+            {pierceSides}-gon {pierceSides <= 8 ? 'SD' : pierceSides >= 20 ? 'HD' : 'MD'}
+          </span>
+        </label>
+        <input
+          type="range"
+          min={JEWELRY_SIDES_MIN}
+          max={JEWELRY_SIDES_MAX}
+          step={1}
+          value={pierceSides}
+          onChange={(e) => setPierceSides(clampJewelrySides(Number(e.target.value)))}
+          className="w-full accent-[var(--accent-gizmo)]"
+        />
+        <p className="text-[10px] font-mono text-[var(--ink-muted)]">
+          {pierceKind ? 'Next body click places one. Click the kind again to stop.' : 'Pick a kind, then click the body.'}
+        </p>
+        <div className="flex flex-wrap gap-1">
+          {(
+            [
+              ['barbell', 'Barbell'],
+              ['ring', 'Ring'],
+              ['ear-stud', 'Stud'],
+            ] as Array<[JewelryKind, string]>
+          ).map(([kind, label]) => {
+            const on = pierceKind === kind;
+            return (
+              <button
+                key={kind}
+                type="button"
+                disabled={!activeRig}
+                title={activeRig ? label : 'Load a body first'}
+                onClick={() => {
+                  if (!activeRig) return;
+                  setPierceKind(on ? null : kind);
+                }}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                  on
+                    ? 'bg-[var(--surface-control)] border-[var(--accent-valid)] text-[var(--accent-valid)]'
+                    : 'bg-[var(--surface-canvas)] border-[var(--border-hairline)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {on ? `✓ ${label}` : label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
