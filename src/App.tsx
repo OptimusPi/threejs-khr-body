@@ -3,9 +3,9 @@ import * as THREE from 'three';
 import { useShallow } from 'zustand/react/shallow';
 import { Crosshair, Download, FolderOpen, PanelRight, Play, Save, Shirt, Sparkles, Upload } from 'lucide-react';
 import { BodyWorkspaceMode, BuiltBodyRig } from './types/bodySchema';
-import { useBodyStore } from './store/useBodyStore';
+import { useBodyStore, type UploadedBodyAsset } from './store/useBodyStore';
 import { importBodyAsset } from './engine/bodyImporter';
-import { retargetBvhToBody } from './engine/bvhImporter';
+import { addBvhMotion, type BodyMotionSource } from './engine/bvhImporter';
 import { mountWearableOnRig, parseWardrobeManifest, parseWearableGlb } from './engine/wearableImporter';
 import { buildJewelryCollider } from './engine/nipplePiercing';
 import { exportBodyRagdollGlb, exportBodyVrmGlb, triggerBinaryDownload } from './engine/bodyExporter';
@@ -28,6 +28,7 @@ import {
 import { BodyLabDock } from './components/BodyLabDock';
 import { AssetGateModal } from './components/AssetGateModal';
 import {
+  gateBodyImportTransform,
   loadGateAsset,
   transformAndExportGateAsset,
   type AssetGateTransform,
@@ -57,14 +58,16 @@ export default function App() {
   const wearableInputRef = useRef<HTMLInputElement | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
-  const seededStarterRef = useRef(false);
-  const projectRestoredRef = useRef(false);
+  const [projectReady, setProjectReady] = useState(false);
 
   const [exporting, setExporting] = useState<'ragdoll' | 'vrm' | null>(null);
+  const mountedSource = useRef<UploadedBodyAsset | null>(null);
+  const skipMotionRebuild = useRef<UploadedBodyAsset | null>(null);
   const [activeRig, setActiveRig] = useState<BuiltBodyRig | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [gateQueue, setGateQueue] = useState<GateAsset[]>([]);
   const [gateBusy, setGateBusy] = useState(false);
+  const [gateError, setGateError] = useState<string>();
 
   const {
     workspace,
@@ -123,6 +126,7 @@ export default function App() {
     };
 
     if (!uploadedBody) {
+      mountedSource.current = null;
       setActiveRig((prev) => {
         prev?.dispose();
         return null;
@@ -130,12 +134,24 @@ export default function App() {
       return;
     }
 
-    importBodyAsset(uploadedBody.name, uploadedBody.buffer, spec)
+    if (skipMotionRebuild.current === uploadedBody) {
+      skipMotionRebuild.current = null;
+      return;
+    }
+
+    importBodyAsset(uploadedBody.name, uploadedBody.buffer, spec, uploadedBody.transform)
       .then((rig) => {
         if (cancelled) {
           rig.dispose();
           return;
         }
+        try {
+          for (const motion of uploadedBody.motions ?? []) addBvhMotion(rig, motion);
+        } catch (error) {
+          rig.dispose();
+          throw error;
+        }
+        mountedSource.current = uploadedBody;
         setActiveRig((prev) => {
           prev?.dispose();
           return rig;
@@ -168,47 +184,52 @@ export default function App() {
     }
   };
 
-  // Restore saved project from IndexedDB / localStorage (or seed starter wearables once on initial boot)
+  // Start a new restore after React's Strict Mode effect cleanup.
   useEffect(() => {
-    if (seededStarterRef.current) return;
-    seededStarterRef.current = true;
-    let cancelled = false;
-
-    void loadBodyProjectFromPersistence()
-      .then(async (saved) => {
-        if (cancelled) return;
-        if (saved) {
-          await applyProjectDocument(saved, false);
-          if (!cancelled) projectRestoredRef.current = true;
-          return;
-        }
-        projectRestoredRef.current = true;
-        const starters = SAMPLE_WEARABLE_PRESETS.filter((p) => p.defaultStarter);
-        const loaded = await Promise.all(starters.map((p) => loadSampleWearablePreset(p)));
-        if (cancelled || useBodyStore.getState().wearableAttachments.length > 0) {
-          for (const item of loaded) item.dispose();
-          return;
-        }
-        setWearableAttachments(loaded);
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          projectRestoredRef.current = true;
-          setStatusToast({
-            tone: 'error',
-            message: `Project restore failed: ${error instanceof Error ? error.message : String(error)}`,
-          });
-        }
-      });
-
-    return () => {
-      cancelled = true;
+    const controller = new AbortController();
+    const initial = useBodyStore.getState();
+    const canCommit = () => {
+      const current = useBodyStore.getState();
+      return current.uploadedBody === initial.uploadedBody && current.uploadedWeapon === initial.uploadedWeapon &&
+        current.equippedGarments === initial.equippedGarments && current.wearableAttachments === initial.wearableAttachments &&
+        current.anthropometrics === initial.anthropometrics;
     };
+    void (async () => {
+      try {
+        const saved = await loadBodyProjectFromPersistence();
+        if (controller.signal.aborted) return;
+        if (!canCommit()) {
+          setProjectReady(true);
+          return;
+        }
+        if (saved) {
+          await stageAndApplyBodyProject(saved, useBodyStore, { signal: controller.signal, canCommit });
+        } else {
+          const starters = SAMPLE_WEARABLE_PRESETS.filter((preset) => preset.defaultStarter);
+          const settled = await Promise.allSettled(starters.map((preset) => loadSampleWearablePreset(preset)));
+          const loaded = settled.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+          if (controller.signal.aborted || useBodyStore.getState().wearableAttachments.length > 0) {
+            loaded.forEach((item) => item.dispose());
+          } else {
+            setWearableAttachments(loaded);
+          }
+        }
+        if (!controller.signal.aborted) setProjectReady(true);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          setProjectReady(true);
+        } else {
+          setStatusToast({ tone: 'error', message: `Project restore failed: ${error instanceof Error ? error.message : String(error)}` });
+        }
+      }
+    })();
+    return () => controller.abort();
   }, [setStatusToast, setWearableAttachments]);
 
   // Auto-persist lossless BodyProjectDocumentV2 (bodySource, garments, wearables, settings)
   useEffect(() => {
-    if (!projectRestoredRef.current) return;
+    if (!projectReady) return;
     let cancelled = false;
     const doc = buildBodyProjectDocument({
       workspace,
@@ -233,7 +254,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [workspace, anthropometrics, previewClip, wireframe, uploadedBody, uploadedWeapon, equippedGarments, wearableAttachments, weaponProp, setStatusToast]);
+  }, [projectReady, workspace, anthropometrics, previewClip, wireframe, uploadedBody, uploadedWeapon, equippedGarments, wearableAttachments, weaponProp, setStatusToast]);
 
   useEffect(() => {
     return () => {
@@ -354,44 +375,47 @@ export default function App() {
     }
   };
 
-  const handleBvhUpload = async (file: File) => {
-    if (!activeRig) throw new Error('Load a VRM, GLB, or FBX character before importing BVH motion.');
-    const result = retargetBvhToBody(file.name, await file.text(), activeRig);
-    activeRig.clips = activeRig.clips.filter((clip) => clip.name !== result.clip.name);
-    activeRig.clips.push(result.clip);
-    setPreviewClip(result.clip.name);
-    setWorkspace('ik');
-    setStatusToast({
-      tone: 'ok',
-      message: `Playing ${result.clip.name} · ${result.mappedBoneCount}/${result.sourceBoneCount} BVH bones retargeted.`,
-    });
-  };
-
   const handleDroppedFiles = async (fileList: FileList) => {
     const files = Array.from(fileList);
-    for (const file of files.filter((candidate) => /\.bvh$/i.test(candidate.name))) {
+    const hasModelFiles = files.some((file) => /\.(glb|gltf|vrm|fbx)$/i.test(file.name));
+    const loaded: GateAsset[] = [];
+    const motions: BodyMotionSource[] = [];
+    for (const file of files) {
       try {
-        await handleBvhUpload(file);
+        if (/\.bvh$/i.test(file.name)) {
+          motions.push({ fileName: file.name, text: await file.text() });
+        } else if (/\.(glb|gltf|vrm|fbx)$/i.test(file.name)) {
+          loaded.push(await loadGateAsset(file.name, await file.arrayBuffer()));
+        }
       } catch (error) {
-        setStatusToast({
-          tone: 'error',
-          message: `BVH import failed (${file.name}): ${error instanceof Error ? error.message : String(error)}`,
-        });
+        setStatusToast({ tone: 'error', message: `${file.name}: ${error instanceof Error ? error.message : String(error)}` });
       }
     }
     const manifests = files.filter((file) => file.name.toLowerCase().endsWith('.json'));
     if (manifests.length > 0) await handleWearableUpload(manifests);
 
-    const loaded: GateAsset[] = [];
-    for (const file of files) {
-      if (!/\.(glb|gltf|vrm|fbx)$/i.test(file.name)) continue;
-      try {
-        loaded.push(await loadGateAsset(file.name, await file.arrayBuffer()));
-      } catch (error) {
-        setStatusToast({
-          tone: 'error',
-          message: `${file.name}: ${error instanceof Error ? error.message : String(error)}`,
-        });
+    if (motions.length > 0 && loaded.length === 1) {
+      loaded[0] = { ...loaded[0], motions };
+    } else if (motions.length > 0 && hasModelFiles) {
+      setStatusToast({ tone: 'error', message: 'Drop one readable character with its BVH files, or load the character first.' });
+    } else if (motions.length > 0) {
+      for (const motion of motions) {
+        try {
+          const source = useBodyStore.getState().uploadedBody;
+          if (!activeRig || !source || mountedSource.current !== source) {
+            throw new Error('Load a character before importing BVH motion.');
+          }
+          const { clip, mappedBoneCount, sourceBoneCount } = addBvhMotion(activeRig, motion);
+          const next = { ...source, motions: [...(source.motions ?? []).filter((item) => item.fileName !== motion.fileName), motion] };
+          mountedSource.current = next;
+          skipMotionRebuild.current = next;
+          setUploadedBody(next);
+          setPreviewClip(clip.name);
+          setWorkspace('ik');
+          setStatusToast({ tone: 'ok', message: `Playing ${clip.name} · ${mappedBoneCount}/${sourceBoneCount} BVH bones retargeted.` });
+        } catch (error) {
+          setStatusToast({ tone: 'error', message: `BVH import failed (${motion.fileName}): ${error instanceof Error ? error.message : String(error)}` });
+        }
       }
     }
     if (loaded.length > 0) setGateQueue((current) => [...current, ...loaded]);
@@ -399,6 +423,7 @@ export default function App() {
 
   const cancelGateAsset = () => {
     if (gateBusy) return;
+    setGateError(undefined);
     const current = gateQueue[0];
     if (current) disposeObjectTree(current.scene);
     setGateQueue((queue) => queue.slice(1));
@@ -408,15 +433,37 @@ export default function App() {
     const current = gateQueue[0];
     if (!current || gateBusy) return;
     setGateBusy(true);
+    setGateError(undefined);
     try {
-      const buffer = await transformAndExportGateAsset(current, config);
+      if (current.motions?.length && config.kind !== 'character') {
+        throw new Error('Import this asset as a character to bind its BVH files.');
+      }
+      const sourceVrm = config.kind === 'character' ? current.vrmBuffer : undefined;
+      const transform = sourceVrm ? gateBodyImportTransform(current, config) : undefined;
+      const buffer = sourceVrm ?? await transformAndExportGateAsset(current, config);
       if (config.kind === 'character') {
+        const currentAnthropometrics = useBodyStore.getState().anthropometrics;
+        const spec = { ...currentAnthropometrics, scaleMultiplier: 1 };
+        const probe = await importBodyAsset(current.fileName, buffer, spec, transform);
+        let motionClip: string | undefined;
+        try {
+          for (const motion of current.motions ?? []) motionClip = addBvhMotion(probe, motion).clip.name;
+        } finally {
+          probe.dispose();
+        }
+        useBodyStore.getState().patchAnthropometrics({ scaleMultiplier: 1 });
         setUploadedBody({
           name: current.fileName,
           ext: current.fileName.toLowerCase().endsWith('.vrm') ? 'vrm' : 'glb',
           buffer,
           uploadedAt: Date.now(),
+          transform,
+          motions: current.motions,
         });
+        if (motionClip) {
+          setPreviewClip(motionClip);
+          setWorkspace('ik');
+        }
       } else if (config.kind === 'clothing') {
         addWearableAttachment(await parseWearableGlb(current.fileName, buffer));
         setWorkspace('garment');
@@ -431,10 +478,7 @@ export default function App() {
       setGateQueue((queue) => queue.slice(1));
       setStatusToast({ tone: 'ok', message: `${current.fileName} mounted as ${config.kind}.` });
     } catch (error) {
-      setStatusToast({
-        tone: 'error',
-        message: `Asset gate failed: ${error instanceof Error ? error.message : String(error)}`,
-      });
+      setGateError(error instanceof Error ? error.message : String(error));
     } finally {
       setGateBusy(false);
     }
@@ -802,6 +846,7 @@ export default function App() {
           asset={gateQueue[0]}
           queueLength={gateQueue.length}
           busy={gateBusy}
+          error={gateError}
           onCancel={cancelGateAsset}
           onConfirm={(config) => void confirmGateAsset(config)}
         />

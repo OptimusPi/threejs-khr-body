@@ -25,3 +25,4 @@ dist-ssr
 .DS_Store
 /.preview
 .oxlintrc.json
+assets/.DS_Store

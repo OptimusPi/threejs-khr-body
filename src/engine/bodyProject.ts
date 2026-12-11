@@ -14,7 +14,8 @@ import type {
   UploadedWeaponAsset,
 } from '../store/useBodyStore';
 import { loadCustomArmoryGlbProp } from './armoryProps';
-import { importBodyAsset } from './bodyImporter';
+import { importBodyAsset, type BodyImportTransform } from './bodyImporter';
+import { addBvhMotion, type BodyMotionSource } from './bvhImporter';
 import type { ParsedWearableAsset } from './wearableImporter';
 import { parseWearableGlb } from './wearableImporter';
 import {
@@ -59,8 +60,8 @@ export interface SerializedWearableAttachment {
 }
 
 export type BodyProjectSource =
-  | { kind: 'kolmo-preset'; presetId: KolmoCharacterPreset['id'] }
-  | { kind: 'uploaded-glb'; name: string; glbBase64: string }
+  | { kind: 'kolmo-preset'; presetId: KolmoCharacterPreset['id']; motions?: readonly BodyMotionSource[] }
+  | { kind: 'uploaded-glb'; name: string; glbBase64: string; transform?: BodyImportTransform; motions?: readonly BodyMotionSource[] }
   | null;
 
 export interface SerializedUploadedWeapon {
@@ -308,6 +309,12 @@ function validateBodySource(src: unknown): asserts src is BodyProjectSource {
     throw new Error('Invalid bodySource in Body project');
   }
   const s = src as Partial<Exclude<BodyProjectSource, null>>;
+  if (s.motions !== undefined && (!Array.isArray(s.motions) || s.motions.some((motion) =>
+    !motion || typeof motion.fileName !== 'string' || !/\.bvh$/i.test(motion.fileName) ||
+    typeof motion.text !== 'string' || !motion.text.trim()
+  ))) {
+    throw new Error('Invalid BVH motion source in Body project');
+  }
   if (s.kind === 'kolmo-preset') {
     if (!s.presetId || !VALID_PRESET_IDS.has(s.presetId)) {
       throw new Error(`Unknown Kolmo presetId "${String(s.presetId)}"`);
@@ -320,6 +327,11 @@ function validateBodySource(src: unknown): asserts src is BodyProjectSource {
     }
     if (typeof s.glbBase64 !== 'string') {
       throw new Error('uploaded-glb bodySource missing glbBase64');
+    }
+    if (s.transform !== undefined && (!s.transform || !Array.isArray(s.transform.rotation) ||
+      s.transform.rotation.length !== 3 || !s.transform.rotation.every(Number.isFinite) ||
+      !Number.isFinite(s.transform.scale) || s.transform.scale <= 0)) {
+      throw new Error('Invalid character import transform in Body project');
     }
     base64ToArrayBuffer(s.glbBase64);
     return;
@@ -361,17 +373,15 @@ export function resolveBodyProjectSource(
 ): BodyProjectSource {
   if (!uploadedBody) return null;
   if (uploadedBody.presetId && VALID_PRESET_IDS.has(uploadedBody.presetId)) {
-    return { kind: 'kolmo-preset', presetId: uploadedBody.presetId };
-  }
-  const presetByName = KOLMO_CHARACTER_PRESETS.find((p) => p.fileName === uploadedBody.name);
-  if (presetByName) {
-    return { kind: 'kolmo-preset', presetId: presetByName.id };
+    return { kind: 'kolmo-preset', presetId: uploadedBody.presetId, motions: uploadedBody.motions };
   }
   if (!includeBinaryPayloads) return null;
   return {
     kind: 'uploaded-glb',
     name: uploadedBody.name,
     glbBase64: arrayBufferToBase64(uploadedBody.buffer),
+    transform: uploadedBody.transform,
+    motions: uploadedBody.motions,
   };
 }
 
@@ -564,13 +574,17 @@ export async function saveBodyProjectToPersistence(
   if (typeof indexedDB !== 'undefined') {
     try {
       const db = await openBodyProjectDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(BODY_PROJECT_IDB_STORE, 'readwrite');
-        tx.objectStore(BODY_PROJECT_IDB_STORE).put(json, BODY_PROJECT_IDB_KEY);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
-      });
-      db.close();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(BODY_PROJECT_IDB_STORE, 'readwrite');
+          tx.objectStore(BODY_PROJECT_IDB_STORE).put(json, BODY_PROJECT_IDB_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
+          tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
+        });
+      } finally {
+        db.close();
+      }
       usedIndexedDb = true;
     } catch (err) {
       idbError = err instanceof Error ? err.message : String(err);
@@ -597,6 +611,7 @@ export async function saveBodyProjectToPersistence(
 export async function loadBodyProjectFromPersistence(
   storage: Storage | undefined = typeof window !== 'undefined' ? window.localStorage : undefined
 ): Promise<BodyProjectDocumentV2 | null> {
+  const local = loadBodyProjectFromStorage(storage);
   if (typeof indexedDB !== 'undefined') {
     try {
       const db = await openBodyProjectDb();
@@ -607,12 +622,16 @@ export async function loadBodyProjectFromPersistence(
         req.onerror = () => reject(req.error ?? new Error('IndexedDB read failed'));
       });
       db.close();
-      if (raw) return parseBodyProject(raw);
+      if (raw) {
+        const saved = parseBodyProject(raw);
+        const savedTime = Date.parse(saved.savedAt);
+        return local && Date.parse(local.savedAt) > (Number.isFinite(savedTime) ? savedTime : -Infinity) ? local : saved;
+      }
     } catch {
       // Fall through cleanly to localStorage fallback
     }
   }
-  return loadBodyProjectFromStorage(storage);
+  return local;
 }
 
 export async function restoreWearablesFromProject(
@@ -682,6 +701,8 @@ export interface StageApplyDeps {
   loadPresetBuffer?: (preset: KolmoCharacterPreset) => Promise<ArrayBuffer>;
   validateBodyBuffer?: (name: string, buffer: ArrayBuffer, anthro: AnthropometricSpec) => Promise<void>;
   validateWeaponBuffer?: (name: string, buffer: ArrayBuffer) => Promise<void>;
+  signal?: AbortSignal;
+  canCommit?: () => boolean;
   restoreWearables?: (entries: readonly SerializedWearableAttachment[]) => Promise<ParsedWearableAsset[]>;
 }
 
@@ -715,7 +736,11 @@ export async function stageAndApplyBodyProject(
         await deps.validateBodyBuffer(preset.fileName, buffer, doc.anthropometrics);
       } else {
         const probeRig = await importBodyAsset(preset.fileName, buffer, doc.anthropometrics);
-        probeRig.dispose();
+        try {
+          for (const motion of doc.bodySource.motions ?? []) addBvhMotion(probeRig, motion);
+        } finally {
+          probeRig.dispose();
+        }
       }
       stagedUploadedBody = {
         name: preset.fileName,
@@ -723,18 +748,25 @@ export async function stageAndApplyBodyProject(
         buffer,
         uploadedAt: Date.now(),
         presetId: preset.id,
+        motions: doc.bodySource.motions,
       };
     } else if (doc.bodySource?.kind === 'uploaded-glb') {
       const buffer = base64ToArrayBuffer(doc.bodySource.glbBase64);
       if (deps.validateBodyBuffer) {
         await deps.validateBodyBuffer(doc.bodySource.name, buffer, doc.anthropometrics);
       } else {
-        const probeRig = await importBodyAsset(doc.bodySource.name, buffer, doc.anthropometrics);
-        probeRig.dispose();
+        const probeRig = await importBodyAsset(doc.bodySource.name, buffer, doc.anthropometrics, doc.bodySource.transform);
+        try {
+          for (const motion of doc.bodySource.motions ?? []) addBvhMotion(probeRig, motion);
+        } finally {
+          probeRig.dispose();
+        }
       }
       stagedUploadedBody = {
         name: doc.bodySource.name,
         ext: doc.bodySource.name.toLowerCase().endsWith('.vrm') ? 'vrm' : 'glb',
+        transform: doc.bodySource.transform,
+        motions: doc.bodySource.motions,
         buffer,
         uploadedAt: Date.now(),
       };
@@ -774,6 +806,10 @@ export async function stageAndApplyBodyProject(
     stagedWearables = deps.restoreWearables
       ? await deps.restoreWearables(doc.wearableAttachments)
       : await restoreWearablesFromProject(doc.wearableAttachments);
+    deps.signal?.throwIfAborted();
+    if (deps.canCommit && !deps.canCommit()) {
+      throw new DOMException('The project changed while restoring.', 'AbortError');
+    }
   } catch (err) {
     for (const g of stagedGarments) g.geometry.dispose();
     for (const w of stagedWearables) w.dispose();

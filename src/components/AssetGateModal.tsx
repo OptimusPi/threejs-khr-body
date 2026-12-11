@@ -8,6 +8,7 @@ import {
   CHARACTER_MIN_HEIGHT_M,
   isValidCharacterHeightM,
   type AssetGateKind,
+  rotatedGateSize,
   type AssetGateSizeAxis,
   type AssetGateTransform,
   type GateAsset,
@@ -27,12 +28,14 @@ export function AssetGateModal({
   asset,
   queueLength,
   busy,
+  error,
   onCancel,
   onConfirm,
 }: {
   readonly asset: GateAsset;
   readonly queueLength: number;
   readonly busy: boolean;
+  readonly error?: string;
   readonly onCancel: () => void;
   readonly onConfirm: (config: AssetGateTransform) => void;
 }) {
@@ -45,8 +48,9 @@ export function AssetGateModal({
       ? THREE.MathUtils.clamp(rawH, CHARACTER_MIN_HEIGHT_M, CHARACTER_MAX_HEIGHT_M)
       : rawH;
   });
-  const characterHeightInvalid =
-    kind === 'character' && sizeAxis === 'y' && !isValidCharacterHeightM(targetDimensionM);
+  const rotatedSize = useMemo(() => rotatedGateSize(asset.scene, rotation), [asset, rotation]);
+  const scaledHeight = rotatedSize.y * targetDimensionM / rotatedSize[sizeAxis];
+  const characterHeightInvalid = kind === 'character' && !isValidCharacterHeightM(scaledHeight);
   const preview = useMemo(() => {
     const clone = cloneSkeleton(asset.scene);
     const box = new THREE.Box3().setFromObject(clone);
@@ -102,7 +106,7 @@ export function AssetGateModal({
                     type="button"
                     onClick={() => {
                       setSizeAxis(axis);
-                      const span = axis === 'x' ? asset.bounds.widthM : axis === 'y' ? asset.bounds.heightM : asset.bounds.lengthM;
+                      const span = rotatedSize[axis];
                       setTargetDimensionM(Number(span.toFixed(2)) || 1);
                     }}
                     className={`flex-1 py-1 rounded uppercase cursor-pointer ${sizeAxis === axis ? 'bg-[var(--accent-gizmo)] text-black' : 'bg-[var(--surface-control)]'}`}
@@ -150,9 +154,10 @@ export function AssetGateModal({
           <span className="text-[11px] text-[var(--ink-muted)]">{KIND_LABELS[kind]} · unit-scale GLB export</span>
           <div className="flex gap-2">
             <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded text-[var(--ink-muted)] cursor-pointer">Skip</button>
+            {error && <p role="alert" className="max-w-lg text-xs text-rose-300">{error}</p>}
             <button
               type="button"
-              disabled={busy || !(targetDimensionM > 0) || characterHeightInvalid}
+              disabled={busy || !(targetDimensionM > 0) || !(rotatedSize[sizeAxis] > 0) || characterHeightInvalid}
               onClick={() => onConfirm({ rotation, targetDimensionM, sizeAxis, kind })}
               className="px-4 py-1.5 rounded bg-[var(--accent-gizmo)] text-black font-semibold disabled:opacity-50 cursor-pointer"
             >

@@ -5,6 +5,8 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { VRMLoaderPlugin } from '@pixiv/three-vrm';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { BodyImportTransform } from './bodyImporter';
+import type { BodyMotionSource } from './bvhImporter';
 import { bakeUniformScaleAndOrientation } from './anthropometrics';
 
 export type AssetGateKind = 'character' | 'clothing' | 'handheld' | 'vehicle' | 'building' | 'prop';
@@ -30,6 +32,8 @@ export interface GateAsset {
   readonly animations: THREE.AnimationClip[];
   readonly bounds: AssetGateBounds;
   readonly suggestedKind: AssetGateKind;
+  readonly vrmBuffer?: ArrayBuffer;
+  readonly motions?: readonly BodyMotionSource[];
 }
 
 export interface AssetGateTransform {
@@ -76,6 +80,7 @@ export function suggestAssetKind(fileName: string, scene: THREE.Object3D): Asset
 export async function loadGateAsset(fileName: string, buffer: ArrayBuffer): Promise<GateAsset> {
   let scene: THREE.Group;
   let animations: THREE.AnimationClip[];
+  let vrmBuffer: ArrayBuffer | undefined;
 
   if (/\.fbx$/i.test(fileName)) {
     scene = new FBXLoader().parse(buffer.slice(0), '');
@@ -88,6 +93,7 @@ export async function loadGateAsset(fileName: string, buffer: ArrayBuffer): Prom
     const gltf = await loader.parseAsync(buffer.slice(0), '');
     scene = (gltf.userData.vrm?.scene ?? gltf.scene) as THREE.Group;
     animations = gltf.animations;
+    if (gltf.userData.vrm) vrmBuffer = buffer;
   }
 
   const bounds = measureGateAsset(scene);
@@ -98,6 +104,7 @@ export async function loadGateAsset(fileName: string, buffer: ArrayBuffer): Prom
     animations,
     bounds,
     suggestedKind: suggestAssetKind(fileName, scene),
+    vrmBuffer,
   };
 }
 
@@ -119,41 +126,70 @@ function removeUnexportableTextures(scene: THREE.Object3D): void {
   });
 }
 
+function rotateGateScene(scene: THREE.Object3D, rotation: THREE.Euler): void {
+  scene.quaternion.premultiply(new THREE.Quaternion().setFromEuler(rotation));
+}
+
+export function rotatedGateSize(scene: THREE.Object3D, rotation: THREE.Euler): THREE.Vector3 {
+  const preview = cloneSkeleton(scene);
+  rotateGateScene(preview, rotation);
+  return new THREE.Box3().setFromObject(preview).getSize(new THREE.Vector3());
+}
+
+function scaleForGate(size: THREE.Vector3, config: AssetGateTransform): number {
+  const span = size[config.sizeAxis];
+  const target = config.targetDimensionM;
+  if (!Number.isFinite(span) || span <= 0 || !Number.isFinite(target) || target <= 0) {
+    throw new Error('Asset needs a positive source span and target dimension.');
+  }
+  const scale = target / span;
+  const height = size.y * scale;
+  if (config.kind === 'character' && !isValidCharacterHeightM(height)) {
+    throw new Error(`Character height ${height.toFixed(2)} m is outside the SI gate range (${CHARACTER_MIN_HEIGHT_M} m – ${CHARACTER_MAX_HEIGHT_M} m)`);
+  }
+  return scale;
+}
+
+export function gateBodyImportTransform(asset: GateAsset, config: AssetGateTransform): BodyImportTransform {
+  const { x, y, z } = config.rotation;
+  return { rotation: [x, y, z], scale: scaleForGate(rotatedGateSize(asset.scene, config.rotation), config) };
+}
+
 export async function transformAndExportGateAsset(
   asset: GateAsset,
   config: AssetGateTransform
 ): Promise<ArrayBuffer> {
   const scene = cloneSkeleton(asset.scene) as THREE.Group;
-  removeUnexportableTextures(scene);
-  scene.rotation.copy(config.rotation);
-  const currentSpan = config.sizeAxis === 'x'
-    ? asset.bounds.widthM
-    : config.sizeAxis === 'y'
-      ? asset.bounds.heightM
-      : asset.bounds.lengthM;
-  if (!(currentSpan > 0) || !(config.targetDimensionM > 0)) {
-    throw new Error(`${asset.fileName} needs a positive source span and target dimension`);
-  }
-  const scale = config.targetDimensionM / currentSpan;
-  bakeUniformScaleAndOrientation(scene, scale, false, asset.animations);
-  const box = new THREE.Box3().setFromObject(scene);
-  scene.position.y -= box.min.y;
-  scene.updateMatrixWorld(true);
-  if (config.kind === 'character') {
-    const finalHeightM = box.max.y - box.min.y;
-    if (!isValidCharacterHeightM(finalHeightM)) {
-      throw new Error(
-        `Character height ${finalHeightM.toFixed(2)} m is outside the SI gate range (${CHARACTER_MIN_HEIGHT_M} m – ${CHARACTER_MAX_HEIGHT_M} m)`
-      );
-    }
-  }
-
-  const exporter = new GLTFExporter();
-  const result = await exporter.parseAsync(scene, {
-    binary: true,
-    onlyVisible: false,
-    animations: asset.animations,
+  const geometryCopies = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
+  const materials: THREE.Material[] = [];
+  scene.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const source = mesh.geometry;
+    if (!geometryCopies.has(source)) geometryCopies.set(source, source.clone());
+    mesh.geometry = geometryCopies.get(source)!;
+    const copyMaterial = (material: THREE.Material) => {
+      const copy = material.clone();
+      materials.push(copy);
+      return copy;
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(copyMaterial) : copyMaterial(mesh.material);
   });
-  if (!(result instanceof ArrayBuffer)) throw new Error('Asset gate produced JSON instead of binary GLB');
-  return result;
+  const animations = asset.animations.map((clip) => clip.clone());
+  try {
+    removeUnexportableTextures(scene);
+    rotateGateScene(scene, config.rotation);
+    const box = new THREE.Box3().setFromObject(scene);
+    const scale = scaleForGate(box.getSize(new THREE.Vector3()), config);
+    bakeUniformScaleAndOrientation(scene, scale, false, animations);
+    box.setFromObject(scene);
+    scene.position.y -= box.min.y;
+    scene.updateMatrixWorld(true);
+    const result = await new GLTFExporter().parseAsync(scene, { binary: true, onlyVisible: false, animations });
+    if (!(result instanceof ArrayBuffer)) throw new Error('Asset gate produced JSON instead of binary GLB');
+    return result;
+  } finally {
+    for (const geometry of geometryCopies.values()) geometry.dispose();
+    for (const material of materials) material.dispose();
+  }
 }

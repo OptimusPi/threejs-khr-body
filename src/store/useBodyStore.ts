@@ -20,6 +20,8 @@ import {
   TestWeaponPropId,
   WearableAttachmentTag,
 } from '../types/bodySchema';
+import type { BodyImportTransform } from '../engine/bodyImporter';
+import type { BodyMotionSource } from '../engine/bvhImporter';
 import type { ParsedWearableAsset } from '../engine/wearableImporter';
 import { JEWELRY_SIDES_DEFAULT, type JewelryKind } from '../engine/nipplePiercing';
 
@@ -29,6 +31,8 @@ export interface UploadedBodyAsset {
   buffer: ArrayBuffer;
   uploadedAt: number;
   presetId?: 'kolmo-female' | 'kolmo-male';
+  transform?: BodyImportTransform;
+  motions?: readonly BodyMotionSource[];
 }
 
 export interface UploadedWeaponAsset {

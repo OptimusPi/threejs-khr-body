@@ -106,3 +106,15 @@ export function retargetBvhToBody(
 
   return { clip: retargeted, mappedBoneCount, sourceBoneCount: skeleton.bones.length };
 }
+
+export interface BodyMotionSource {
+  readonly fileName: string;
+  readonly text: string;
+}
+
+export function addBvhMotion(rig: BuiltBodyRig, source: BodyMotionSource): RetargetedBvhMotion {
+  const result = retargetBvhToBody(source.fileName, source.text, rig);
+  rig.clips = rig.clips.filter((clip) => clip.name !== result.clip.name);
+  rig.clips.push(result.clip);
+  return result;
+}

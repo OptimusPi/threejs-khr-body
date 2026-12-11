@@ -359,10 +359,16 @@ export function autoRigStaticCharacterScene(
   };
 }
 
+export interface BodyImportTransform {
+  readonly rotation: readonly [number, number, number];
+  readonly scale: number;
+}
+
 export async function importBodyAsset(
   name: string,
   buffer: ArrayBuffer,
-  anthropometrics: AnthropometricSpec
+  anthropometrics: AnthropometricSpec,
+  transform?: BodyImportTransform
 ): Promise<BuiltBodyRig> {
   await MeshoptDecoder.ready;
   const loader = new GLTFLoader();
@@ -381,7 +387,10 @@ export async function importBodyAsset(
   const rawSpanY = Math.max(preBox.max.y - preBox.min.y, 1e-4);
   // Auto-convert Mixamo/FBX centimeter exports (> 25 units tall) into SI meters; otherwise keep 1.0x native meters
   const unitFix = rawSpanY > 25 ? 0.01 : 1.0;
-  const scaleFactor = unitFix * userMul;
+  const scaleFactor = (transform?.scale ?? unitFix) * userMul;
+  if (transform) {
+    sceneRoot.quaternion.premultiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...transform.rotation)));
+  }
 
   bakeUniformScaleAndOrientation(sceneRoot, scaleFactor, isVrm0, gltf.animations);
   orientStaticCharacterForward(sceneRoot);

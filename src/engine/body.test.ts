@@ -14,6 +14,7 @@ import {
   resolvePersonParameters,
 } from './people/index';
 import { importBodyAsset } from './bodyImporter';
+import { gateBodyImportTransform, measureGateAsset, transformAndExportGateAsset } from './assetGate';
 import { exportBodyRagdollGlb, exportBodyVrmGlb } from './bodyExporter';
 import { assertBakedUnitScale, fitBodySiToHeight } from './anthropometrics';
 import { collectArmoryAnchors } from './armoryProps';
@@ -473,6 +474,27 @@ describe('Kolmo Body Workbench multi-subsystem regression suite', () => {
     person.dispose();
   });
 
+  it('fits the selected axis after rotation and leaves the source mesh unchanged', async () => {
+    const scene = new THREE.Group();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 0.5), new THREE.MeshStandardMaterial());
+    scene.add(mesh);
+    const asset = {
+      fileName: 'fixture.glb', scene, animations: [], bounds: measureGateAsset(scene),
+      suggestedKind: 'character' as const,
+    };
+    const config = {
+      kind: 'character' as const, rotation: new THREE.Euler(0, 0, Math.PI / 2),
+      sizeAxis: 'y' as const, targetDimensionM: 2,
+    };
+    assert.ok(Math.abs(gateBodyImportTransform(asset, config).scale - 2) < 1e-6);
+    const glb = await transformAndExportGateAsset(asset, config);
+    const result = await new GLTFLoader().parseAsync(glb, '');
+    assert.ok(Math.abs(measureGateAsset(result.scene).heightM - 2) < 1e-6);
+    assert.deepEqual(measureGateAsset(scene), asset.bounds);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  });
+
   it('6) round-trips BodyProjectDocumentV2 losslessly, rejects malformed geometry, preserves prior storage on error, and rolls back atomically', async () => {
     const person = generatePerson({ heightM: 1.75 });
     const personGlb = await exportPersonGLB(person);
@@ -510,6 +532,8 @@ describe('Kolmo Body Workbench multi-subsystem regression suite', () => {
         ext: 'glb',
         buffer: personGlb,
         uploadedAt: Date.now(),
+        transform: { rotation: [0, 0.25, 0], scale: 1 },
+        motions: [{ fileName: 'pirouette.bvh', text: fs.readFileSync('public/models/pirouette.bvh', 'utf8') }],
       },
       uploadedWeapon: {
         name: 'custom_katana.glb',
@@ -540,6 +564,7 @@ describe('Kolmo Body Workbench multi-subsystem regression suite', () => {
     const parsed = parseBodyProject(raw);
     assert.equal(parsed.schemaVersion, 2);
     assert.equal(parsed.bodySource?.kind, 'uploaded-glb');
+    assert.deepEqual(parsed.bodySource, doc.bodySource);
     assert.equal(parsed.uploadedWeapon?.fileName, 'custom_katana.glb');
     assert.ok(parsed.wearableAttachments[0].glbBase64);
 
